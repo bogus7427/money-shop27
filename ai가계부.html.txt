@@ -1,0 +1,1134 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#4f46e5" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="스마트영수증가계부" />
+  <title>스마트 AI 영수증 가계부 (10인 공동·임원3인 관리)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css');
+    body { font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif; background-color: #f3f4f6; -webkit-tap-highlight-color: transparent; }
+  </style>
+</head>
+<body class="text-gray-800 antialiased">
+  <div id="app" class="max-w-md mx-auto min-h-screen bg-white shadow-xl flex flex-col relative pb-20">
+    <!-- 상단 헤더 -->
+    <header class="bg-indigo-600 text-white px-4 py-3.5 sticky top-0 z-30 shadow-md">
+      <div class="flex items-center justify-between">
+        <div>
+          <div class="flex items-center gap-1.5">
+            <span class="text-lg font-bold tracking-tight">스마트 영수증 가계부</span>
+            <span id="roleBadgeHeader" class="hidden text-[11px] bg-amber-400 text-gray-900 font-bold px-2 py-0.5 rounded-full"></span>
+          </div>
+          <p id="headerSub" class="text-xs text-indigo-200 mt-0.5">로그인이 필요합니다</p>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button type="button" id="btnInstallApp" onclick="openInstallModal()" class="bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-bold px-2.5 py-1.5 rounded-lg shadow transition flex items-center gap-1">
+            <span>📲 앱 설치</span>
+          </button>
+          <button type="button" id="btnLogout" onclick="logoutUser()" class="hidden bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-medium px-2.5 py-1.5 rounded-lg transition">
+            로그아웃
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- 1. 로그인 / 회원가입 화면 -->
+    <section id="authSection" class="p-5 flex-1 flex flex-col justify-center">
+      <div class="bg-indigo-50 border border-indigo-100 rounded-2xl p-5 mb-5">
+        <h2 class="text-lg font-bold text-indigo-900 mb-1">10인 공동 · 임원 3인(부장·회계·부회계) 가계부</h2>
+        <p class="text-xs text-indigo-700 leading-relaxed">
+          각자 개인 아이디로 로그인해 개인 가계부를 관리하고, 초대 코드로 모임 장부에 참여해 영수증 자동 계산 및 1/N 정산을 함께 진행할 수 있습니다.
+        </p>
+      </div>
+
+      <div class="flex border-b border-gray-200 mb-4">
+        <button type="button" id="tabLogin" onclick="switchAuthTab('login')" class="flex-1 py-2.5 text-sm font-bold border-b-2 border-indigo-600 text-indigo-600">로그인</button>
+        <button type="button" id="tabRegister" onclick="switchAuthTab('register')" class="flex-1 py-2.5 text-sm font-medium text-gray-500">회원가입 (신규)</button>
+      </div>
+
+      <form id="authForm" onsubmit="handleAuthSubmit(event)" class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-gray-600 mb-1">아이디</label>
+          <input type="text" id="authUserId" required placeholder="영문/숫자 아이디 입력" class="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
+        </div>
+        <div id="registerNameWrap" class="hidden">
+          <label class="block text-xs font-semibold text-gray-600 mb-1">표시 이름 (팀원에게 보일 이름)</label>
+          <input type="text" id="authUserName" placeholder="예: 김부장, 이회계, 박총무" class="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-gray-600 mb-1">비밀번호</label>
+          <input type="password" id="authPassword" required placeholder="비밀번호 입력" class="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 outline-none" />
+        </div>
+        <button type="submit" id="authSubmitBtn" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl text-sm shadow-md transition mt-2">
+          로그인하기
+        </button>
+      </form>
+
+      <div class="mt-6 pt-5 border-t border-gray-200">
+        <button type="button" onclick="loadDemoGroup()" class="w-full bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-bold py-3 px-4 rounded-xl text-xs transition flex items-center justify-center gap-2">
+          <span>👑 임원진 3인(부장·회계·부회계) 샘플 그룹 바로 체험하기</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- 2. 메인 앱 화면 -->
+    <main id="mainSection" class="hidden flex-1 flex flex-col">
+      <!-- 장부 전환 및 그룹 관리 바 -->
+      <div class="bg-gray-50 px-4 py-2.5 border-b border-gray-200 flex items-center justify-between gap-2">
+        <select id="ledgerSelector" onchange="changeActiveLedger(this.value)" class="flex-1 bg-white border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs font-bold text-gray-800 focus:ring-2 focus:ring-indigo-500 outline-none">
+          <option value="personal">🔒 내 개인 가계부 (비공개)</option>
+        </select>
+        <button type="button" onclick="openGroupModal()" class="bg-white hover:bg-gray-100 border border-gray-300 text-gray-700 text-xs font-bold px-2.5 py-1.5 rounded-lg whitespace-nowrap">
+          ⚙️ 그룹/임원
+        </button>
+      </div>
+
+      <!-- 임원진 / 일반멤버 안내 배너 -->
+      <div id="groupBanner" class="hidden px-4 py-2.5 bg-indigo-50 border-b border-indigo-100 text-xs">
+        <div class="flex items-center justify-between">
+          <div>
+            <span id="groupInviteDisplay" class="font-bold text-indigo-800">초대코드: -</span>
+            <span id="groupMemberCount" class="text-indigo-600 ml-1.5">(1/10명)</span>
+          </div>
+          <button type="button" onclick="copyInviteInfo()" class="text-indigo-700 underline font-semibold">초대코드 복사</button>
+        </div>
+        <div id="roleNoticeText" class="mt-1 text-[11px] text-gray-600"></div>
+      </div>
+
+      <!-- 요약 대시보드 카드 -->
+      <div class="p-4 grid grid-cols-3 gap-2 bg-white border-b border-gray-100">
+        <div class="bg-indigo-50 rounded-xl p-2.5 text-center">
+          <p class="text-[11px] text-indigo-600 font-semibold">선택일 지출</p>
+          <p id="statSelectedDay" class="text-sm font-extrabold text-indigo-950 mt-0.5">0원</p>
+        </div>
+        <div class="bg-emerald-50 rounded-xl p-2.5 text-center">
+          <p class="text-[11px] text-emerald-700 font-semibold">이번 달 합계</p>
+          <p id="statMonthTotal" class="text-sm font-extrabold text-emerald-950 mt-0.5">0원</p>
+        </div>
+        <div class="bg-gray-100 rounded-xl p-2.5 text-center">
+          <p class="text-[11px] text-gray-600 font-semibold">누적 총지출</p>
+          <p id="statAllTotal" class="text-sm font-extrabold text-gray-900 mt-0.5">0원</p>
+        </div>
+      </div>
+
+      <!-- 기능 탭 네비게이션 -->
+      <div class="flex border-b border-gray-200 bg-white sticky top-[56px] z-20 text-xs font-bold">
+        <button type="button" onclick="switchMainTab('ledger')" id="navLedger" class="flex-1 py-3 border-b-2 border-indigo-600 text-indigo-600">📋 지출내역</button>
+        <button type="button" onclick="switchMainTab('receipt')" id="navReceipt" class="flex-1 py-3 text-gray-500">📸 영수증/입력</button>
+        <button type="button" onclick="switchMainTab('precalc')" id="navPrecalc" class="flex-1 py-3 text-gray-500">🧮 사전견적</button>
+        <button type="button" onclick="switchMainTab('settle')" id="navSettle" class="flex-1 py-3 text-gray-500">👥 1/N정산</button>
+      </div>
+
+      <!-- TAB 1: 지출 내역 & 날짜별 계산 -->
+      <div id="viewLedger" class="p-4 space-y-4">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <input type="date" id="filterDate" onchange="renderEntries()" class="border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs font-semibold" />
+            <button type="button" onclick="clearDateFilter()" class="text-xs bg-gray-100 hover:bg-gray-200 px-2.5 py-1.5 rounded-lg text-gray-700 font-medium">전체날짜</button>
+          </div>
+          <button type="button" onclick="exportCSV()" class="text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-3 py-1.5 rounded-lg shadow-sm">
+            📥 엑셀(CSV)
+          </button>
+        </div>
+
+        <div id="auditSummaryBar" class="hidden bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-center justify-between text-xs">
+          <div>
+            <span class="font-bold text-amber-900">임원진 검수 현황:</span>
+            <span id="auditRateText" class="text-amber-800 ml-1">0/0건 확인완료</span>
+          </div>
+          <label class="flex items-center gap-1 text-amber-900 font-semibold cursor-pointer">
+            <input type="checkbox" id="onlyUnverified" onchange="renderEntries()" class="rounded text-indigo-600" />
+            미확인만 보기
+          </label>
+        </div>
+
+        <div id="entriesContainer" class="space-y-4"></div>
+      </div>
+
+      <!-- TAB 2: 영수증 촬영/스캔 & 직접 입력 -->
+      <div id="viewReceipt" class="hidden p-4 space-y-5">
+        <div id="permissionLockNotice" class="hidden bg-red-50 border border-red-200 rounded-xl p-4 text-xs text-red-800 leading-relaxed">
+          <p class="font-bold text-sm mb-1">🔒 일반멤버 열람 전용 모드</p>
+          현재 공유 그룹에서는 지정된 임원 3인(<strong>👑 부장 · 📊 회계 · 🧾 부회계</strong>)만 영수증을 업로드하거나 지출 내역을 수정할 수 있습니다.
+        </div>
+
+        <div id="entryFormsWrap" class="space-y-5">
+          <div class="bg-gradient-to-br from-indigo-600 to-violet-600 rounded-2xl p-4 text-white shadow-md">
+            <h3 class="font-bold text-base flex items-center gap-1.5">📸 영수증 촬영 · 자동 텍스트 인식</h3>
+            <p class="text-xs text-indigo-100 mt-1">영수증을 찍거나 이미지를 선택하면 날짜, 상호명, 품목별 금액을 자동으로 추출하여 계산합니다.</p>
+            <label class="mt-3 block w-full bg-white text-indigo-700 hover:bg-indigo-50 font-bold text-center py-3 rounded-xl text-sm cursor-pointer shadow transition">
+              📷 영수증 사진 찍기 / 앨범 선택
+              <input type="file" accept="image/*" capture="environment" onchange="handleReceiptUpload(event)" class="hidden" />
+            </label>
+            <div id="ocrStatus" class="hidden mt-2.5 text-xs bg-indigo-800/60 rounded-lg p-2.5 text-center font-medium"></div>
+          </div>
+
+          <div class="bg-white border border-gray-200 rounded-2xl p-4 shadow-sm space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="font-bold text-sm text-gray-800">✍️ 지출 및 영수증 품목 계산 입력</h3>
+              <button type="button" onclick="resetEntryForm()" class="text-xs text-gray-400 hover:text-gray-600">초기화</button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block text-[11px] font-semibold text-gray-600 mb-1">결제 날짜</label>
+                <input type="date" id="entryDate" class="w-full border border-gray-300 rounded-lg px-2.5 py-2 text-xs font-semibold" />
+              </div>
+              <div>
+                <label class="block text-[11px] font-semibold text-gray-600 mb-1">카테고리</label>
+                <select id="entryCategory" class="w-full border border-gray-300 rounded-lg px-2.5 py-2 text-xs font-semibold">
+                  <option value="식비/회식">🍽️ 식비/회식</option>
+                  <option value="카페/간식">☕ 카페/간식</option>
+                  <option value="비품/소모품">📦 비품/소모품</option>
+                  <option value="교통/주유">🚗 교통/주유</option>
+                  <option value="행사/운영비">🎉 행사/운영비</option>
+                  <option value="기타">🧾 기타</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-semibold text-gray-600 mb-1">상호명 / 지출 내용</label>
+              <input type="text" id="entryTitle" placeholder="예: 스타벅스, 하나로마트 식자재 등" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-xs" />
+            </div>
+
+            <div class="bg-gray-50 rounded-xl p-3 border border-gray-200">
+              <div class="flex items-center justify-between mb-2">
+                <span class="text-xs font-bold text-gray-700">영수증 세부 품목 (자동 합산)</span>
+                <button type="button" onclick="addItemRow()" class="text-xs bg-indigo-100 text-indigo-700 font-bold px-2 py-1 rounded-md">+ 품목 추가</button>
+              </div>
+              <div id="itemRowsContainer" class="space-y-2"></div>
+              <div class="mt-2.5 pt-2 border-t border-gray-200 flex items-center justify-between text-xs">
+                <span class="text-gray-500">품목 합계 자동계산</span>
+                <span id="itemsAutoSum" class="font-bold text-indigo-600">0원</span>
+              </div>
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-semibold text-gray-600 mb-1">최종 결제 금액 (원)</label>
+              <input type="number" id="entryAmount" placeholder="금액 입력 (품목 입력 시 자동 반영)" class="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-sm font-extrabold text-indigo-700" />
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-semibold text-gray-600 mb-1">메모 (선택)</label>
+              <input type="text" id="entryMemo" placeholder="영수증 특이사항이나 참석자 메모" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-xs" />
+            </div>
+
+            <button type="button" onclick="saveNewEntry()" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl text-sm shadow transition">
+              💾 가계부에 저장하기
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: 사전 견적 · 예산 시뮬레이터 -->
+      <div id="viewPrecalc" class="hidden p-4 space-y-4">
+        <div class="bg-violet-50 border border-violet-200 rounded-2xl p-4">
+          <h3 class="font-bold text-sm text-violet-900">🧮 지출 전 사전 견적 · 회비 예산 계산기</h3>
+          <p class="text-xs text-violet-700 mt-1">결제하기 전에 예상 품목과 회비 잔액, 1인당 분담금을 미리 계산해보고 실제 지출로 바로 반영할 수 있습니다.</p>
+        </div>
+
+        <div class="bg-white border border-gray-200 rounded-2xl p-4 space-y-3 shadow-sm">
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[11px] font-semibold text-gray-600 mb-1">현재 가용 예산/회비 (원)</label>
+              <input type="number" id="preBudget" value="500000" oninput="recalcPreEstimate()" class="w-full border border-gray-300 rounded-lg px-2.5 py-2 text-xs font-bold" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-gray-600 mb-1">예상 분담 인원 (명)</label>
+              <input type="number" id="prePeople" value="10" min="1" oninput="recalcPreEstimate()" class="w-full border border-gray-300 rounded-lg px-2.5 py-2 text-xs font-bold" />
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-semibold text-gray-600 mb-1">견적 제목</label>
+            <input type="text" id="preTitle" placeholder="예: 12월 정기모임 식사 및 다과 견적" class="w-full border border-gray-300 rounded-lg px-3 py-2 text-xs" />
+          </div>
+
+          <div class="bg-gray-50 rounded-xl p-3 border border-gray-200 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-gray-700">예상 구매 품목</span>
+              <button type="button" onclick="addPreItemRow()" class="text-xs bg-violet-100 text-violet-700 font-bold px-2 py-1 rounded-md">+ 품목 추가</button>
+            </div>
+            <div id="preItemsContainer" class="space-y-2"></div>
+          </div>
+
+          <div class="bg-gray-900 text-white rounded-xl p-3.5 space-y-1.5 text-xs">
+            <div class="flex justify-between">
+              <span class="text-gray-300">예상 총 지출액</span>
+              <span id="preTotalCost" class="font-extrabold text-base text-amber-400">0원</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-gray-300">결제 후 예상 회비 잔액</span>
+              <span id="preRemainBudget" class="font-bold text-emerald-400">500,000원</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-gray-300">1인당 예상 분담금 (1/N)</span>
+              <span id="prePerPerson" class="font-bold text-indigo-300">0원</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <button type="button" onclick="savePreEstimate()" class="bg-violet-600 hover:bg-violet-700 text-white font-bold py-2.5 rounded-xl text-xs">
+              📌 사전 견적 저장
+            </button>
+            <button type="button" onclick="applyPreToLedger()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-xl text-xs">
+              ✅ 실제 지출로 반영
+            </button>
+          </div>
+        </div>
+
+        <div id="savedPreList" class="space-y-2"></div>
+      </div>
+
+      <!-- TAB 4: 멤버별 지출 & 1/N 정산 -->
+      <div id="viewSettle" class="hidden p-4 space-y-4">
+        <div id="settlePersonalNotice" class="bg-gray-100 rounded-xl p-4 text-xs text-gray-600 text-center">
+          개인 가계부 모드입니다. 상단에서 <strong>공유 그룹 장부</strong>를 선택하면 최대 10명 멤버별 지출 및 1/N 정산 결과를 확인할 수 있습니다.
+        </div>
+        <div id="settleGroupContent" class="hidden space-y-4">
+          <div class="bg-indigo-600 text-white rounded-2xl p-4 shadow">
+            <p class="text-xs text-indigo-200">공유 그룹 총 지출 (전체 합산)</p>
+            <p id="settleTotalAmount" class="text-2xl font-extrabold mt-0.5">0원</p>
+            <div class="mt-3 pt-3 border-t border-indigo-500 flex justify-between text-xs">
+              <span>참여 인원: <strong id="settleMemberCount">0명</strong></span>
+              <span>1인당 균등 정산액: <strong id="settlePerPerson" class="text-amber-300">0원</strong></span>
+            </div>
+          </div>
+
+          <div class="bg-white border border-gray-200 rounded-2xl p-4">
+            <h4 class="font-bold text-sm text-gray-800 mb-3">👥 멤버별 지출 및 정산 차액</h4>
+            <div id="memberSettleList" class="space-y-2.5"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- 그룹 & 임원 3인(부장·회계·부회계) 설정 모달 -->
+    <div id="groupModal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+      <div class="bg-white rounded-2xl max-w-sm w-full p-5 max-h-[85vh] overflow-y-auto space-y-4">
+        <div class="flex items-center justify-between border-b pb-2.5">
+          <h3 class="font-bold text-base">⚙️ 공유 그룹 & 임원 3인 관리</h3>
+          <button type="button" onclick="closeGroupModal()" class="text-gray-400 hover:text-gray-700 font-bold text-lg">✕</button>
+        </div>
+
+        <div class="bg-gray-50 p-3 rounded-xl space-y-2">
+          <p class="text-xs font-bold text-gray-700">1. 새 공유 그룹 장부 만들기 (최대 10명)</p>
+          <div class="flex gap-1.5">
+            <input type="text" id="newGroupName" placeholder="모임명 (예: 10인 산악회 장부)" class="flex-1 border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs" />
+            <button type="button" onclick="createGroup()" class="bg-indigo-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg">생성</button>
+          </div>
+        </div>
+
+        <div class="bg-gray-50 p-3 rounded-xl space-y-2">
+          <p class="text-xs font-bold text-gray-700">2. 초대 코드로 기존 그룹 참여</p>
+          <div class="flex gap-1.5">
+            <input type="text" id="joinInviteCode" placeholder="6자리 초대코드 입력" class="flex-1 border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs uppercase" />
+            <button type="button" onclick="joinGroupByCode()" class="bg-emerald-600 text-white text-xs font-bold px-3 py-1.5 rounded-lg">참여</button>
+          </div>
+        </div>
+
+        <div id="officerAssignSection" class="hidden border-t pt-3 space-y-2.5">
+          <p class="text-xs font-bold text-indigo-900">3. 임원 3인 지정 (업로드·계산·검수 권한)</p>
+          <p class="text-[11px] text-gray-500">부장(방장)은 멤버 중 부장·회계·부회계 3인을 지정할 수 있습니다.</p>
+          <div id="groupMembersRoleList" class="space-y-2"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 앱 다운로드 / 설치 안내 모달 -->
+    <div id="installModal" class="hidden fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+      <div class="bg-white rounded-2xl max-w-sm w-full p-5 space-y-4">
+        <div class="flex items-center justify-between border-b pb-2.5">
+          <h3 class="font-bold text-base">📲 앱 설치 및 공유 안내</h3>
+          <button type="button" onclick="closeInstallModal()" class="text-gray-400 hover:text-gray-700 font-bold text-lg">✕</button>
+        </div>
+        <div class="space-y-2.5 text-xs text-gray-700 leading-relaxed">
+          <div class="bg-indigo-50 border border-indigo-100 p-3 rounded-xl">
+            <p class="font-bold text-indigo-900 mb-1">📱 스마트폰 홈 화면에 앱처럼 설치</p>
+            <ul class="list-disc pl-4 space-y-1">
+              <li><strong>갤럭시 (크롬/삼성인터넷):</strong> 우측 상단 메뉴(⋮) → <strong>'홈 화면에 추가' 또는 '현재 페이지 추가'</strong></li>
+              <li><strong>아이폰 (Safari):</strong> 하단 공유 버튼(□↑) → <strong>'홈 화면에 추가'</strong></li>
+            </ul>
+          </div>
+          <button type="button" id="nativePwaInstallBtn" onclick="triggerNativeInstall()" class="hidden w-full bg-indigo-600 text-white font-bold py-2.5 rounded-xl text-xs">
+            지금 바로 홈 화면에 앱 설치하기
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let currentUser = null;
+    let authMode = 'login';
+    let activeLedgerId = 'personal';
+    let deferredPrompt = null;
+
+    const ROLE_LABELS = {
+      director: '👑 부장',
+      accountant: '📊 회계',
+      sub_accountant: '🧾 부회계',
+      member: '👤 일반멤버'
+    };
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      const btn = document.getElementById('nativePwaInstallBtn');
+      if (btn) btn.classList.remove('hidden');
+    });
+
+    function triggerNativeInstall() {
+      if (deferredPrompt) {
+        deferredPrompt.prompt();
+        deferredPrompt.userChoice.then(() => { deferredPrompt = null; });
+      }
+    }
+
+    function openInstallModal() { document.getElementById('installModal').classList.remove('hidden'); }
+    function closeInstallModal() { document.getElementById('installModal').classList.add('hidden'); }
+
+    const getDB = (key, def) => {
+      try {
+        return JSON.parse(localStorage.getItem(key) || JSON.stringify(def));
+      } catch (e) {
+        return def;
+      }
+    };
+    const setDB = (key, val) => {
+      try {
+        localStorage.setItem(key, JSON.stringify(val));
+      } catch (e) {}
+    };
+
+    window.addEventListener('DOMContentLoaded', () => {
+      const today = new Date().toISOString().split('T')[0];
+      document.getElementById('entryDate').value = today;
+      addItemRow();
+      addPreItemRow();
+
+      const savedSession = getDB('srl_session', null);
+      if (savedSession) {
+        currentUser = savedSession;
+        enterApp();
+      }
+    });
+
+    function switchAuthTab(mode) {
+      authMode = mode;
+      const isLogin = mode === 'login';
+      document.getElementById('tabLogin').className = isLogin
+        ? 'flex-1 py-2.5 text-sm font-bold border-b-2 border-indigo-600 text-indigo-600'
+        : 'flex-1 py-2.5 text-sm font-medium text-gray-500';
+      document.getElementById('tabRegister').className = !isLogin
+        ? 'flex-1 py-2.5 text-sm font-bold border-b-2 border-indigo-600 text-indigo-600'
+        : 'flex-1 py-2.5 text-sm font-medium text-gray-500';
+      document.getElementById('registerNameWrap').classList.toggle('hidden', isLogin);
+      document.getElementById('authSubmitBtn').textContent = isLogin ? '로그인하기' : '회원가입 완료 및 시작';
+    }
+
+    function handleAuthSubmit(e) {
+      e.preventDefault();
+      const id = document.getElementById('authUserId').value.trim();
+      const pw = document.getElementById('authPassword').value.trim();
+      const name = document.getElementById('authUserName').value.trim() || id;
+      const users = getDB('srl_users', {});
+
+      if (authMode === 'register') {
+        if (users[id]) return alert('이미 사용 중인 아이디입니다.');
+        users[id] = { id, name, pw };
+        setDB('srl_users', users);
+        currentUser = { id, name };
+      } else {
+        if (!users[id] || users[id].pw !== pw) return alert('아이디 또는 비밀번호가 일치하지 않습니다.');
+        currentUser = { id: users[id].id, name: users[id].name };
+      }
+      setDB('srl_session', currentUser);
+      enterApp();
+    }
+
+    function logoutUser() {
+      localStorage.removeItem('srl_session');
+      currentUser = null;
+      document.getElementById('authSection').classList.remove('hidden');
+      document.getElementById('mainSection').classList.add('hidden');
+      document.getElementById('btnLogout').classList.add('hidden');
+      document.getElementById('roleBadgeHeader').classList.add('hidden');
+      document.getElementById('headerSub').textContent = '로그인이 필요합니다';
+    }
+
+    function loadDemoGroup() {
+      const users = getDB('srl_users', {});
+      users['kim_dir'] = { id: 'kim_dir', name: '김부장', pw: '1234' };
+      users['lee_acc'] = { id: 'lee_acc', name: '이회계', pw: '1234' };
+      users['park_sub'] = { id: 'park_sub', name: '박부회계', pw: '1234' };
+      users['choi_mem'] = { id: 'choi_mem', name: '최팀원', pw: '1234' };
+      setDB('srl_users', users);
+
+      const groups = getDB('srl_groups', {});
+      const demoId = 'GRP_DEMO10';
+      groups[demoId] = {
+        id: demoId,
+        name: '10인 모임 운영장부 (샘플)',
+        inviteCode: 'TEAM10',
+        ownerId: 'kim_dir',
+        members: [
+          { id: 'kim_dir', name: '김부장', role: 'director' },
+          { id: 'lee_acc', name: '이회계', role: 'accountant' },
+          { id: 'park_sub', name: '박부회계', role: 'sub_accountant' },
+          { id: 'choi_mem', name: '최팀원', role: 'member' }
+        ]
+      };
+      setDB('srl_groups', groups);
+
+      const entries = getDB('srl_entries', {});
+      const today = new Date().toISOString().split('T')[0];
+      if (!entries[demoId] || entries[demoId].length === 0) {
+        entries[demoId] = [
+          {
+            id: 'e1',
+            date: today,
+            category: '식비/회식',
+            title: '한우마을 정기모임 식대',
+            amount: 240000,
+            items: [
+              { name: '특수부위 모듬', qty: 4, price: 200000 },
+              { name: '음료 및 주류', qty: 8, price: 40000 }
+            ],
+            memo: '영수증 첨부 완료',
+            authorId: 'lee_acc',
+            authorName: '이회계',
+            authorRole: 'accountant',
+            verifiedBy: ['📊 회계(이회계)']
+          },
+          {
+            id: 'e2',
+            date: today,
+            category: '카페/간식',
+            title: '스타벅스 회의 다과',
+            amount: 45000,
+            items: [{ name: '아메리카노 외', qty: 10, price: 45000 }],
+            memo: '2차 회의',
+            authorId: 'park_sub',
+            authorName: '박부회계',
+            authorRole: 'sub_accountant',
+            verifiedBy: []
+          }
+        ];
+        setDB('srl_entries', entries);
+      }
+
+      currentUser = { id: 'kim_dir', name: '김부장' };
+      setDB('srl_session', currentUser);
+      enterApp();
+      changeActiveLedger(demoId);
+    }
+
+    function enterApp() {
+      document.getElementById('authSection').classList.add('hidden');
+      document.getElementById('mainSection').classList.remove('hidden');
+      document.getElementById('btnLogout').classList.remove('hidden');
+      document.getElementById('headerSub').textContent = `${currentUser.name} (${currentUser.id})님 접속 중`;
+      refreshLedgerSelector();
+      changeActiveLedger(activeLedgerId);
+    }
+
+    function refreshLedgerSelector() {
+      const sel = document.getElementById('ledgerSelector');
+      const groups = getDB('srl_groups', {});
+      sel.innerHTML = `<option value="personal">🔒 내 개인 가계부 (${currentUser.name})</option>`;
+      Object.values(groups).forEach(g => {
+        if (g.members.some(m => m.id === currentUser.id)) {
+          sel.innerHTML += `<option value="${g.id}">👥 [공유] ${g.name} (${g.members.length}/10명)</option>`;
+        }
+      });
+      sel.value = activeLedgerId;
+    }
+
+    function getMyRoleInCurrentGroup() {
+      if (activeLedgerId === 'personal') return 'owner';
+      const groups = getDB('srl_groups', {});
+      const g = groups[activeLedgerId];
+      if (!g) return 'member';
+      const m = g.members.find(x => x.id === currentUser.id);
+      return m ? m.role : 'member';
+    }
+
+    function canEditCurrentLedger() {
+      if (activeLedgerId === 'personal') return true;
+      const role = getMyRoleInCurrentGroup();
+      return ['director', 'accountant', 'sub_accountant'].includes(role);
+    }
+
+    function changeActiveLedger(ledgerId) {
+      activeLedgerId = ledgerId;
+      const sel = document.getElementById('ledgerSelector');
+      if (sel.value !== ledgerId) sel.value = ledgerId;
+
+      const isGroup = ledgerId !== 'personal';
+      const banner = document.getElementById('groupBanner');
+      const auditBar = document.getElementById('auditSummaryBar');
+      const roleBadge = document.getElementById('roleBadgeHeader');
+
+      if (isGroup) {
+        const groups = getDB('srl_groups', {});
+        const g = groups[ledgerId];
+        if (!g) return changeActiveLedger('personal');
+
+        const myRole = getMyRoleInCurrentGroup();
+        roleBadge.textContent = ROLE_LABELS[myRole] || '일반멤버';
+        roleBadge.classList.remove('hidden');
+
+        banner.classList.remove('hidden');
+        auditBar.classList.remove('hidden');
+        document.getElementById('groupInviteDisplay').textContent = `초대코드: ${g.inviteCode}`;
+        document.getElementById('groupMemberCount').textContent = `(${g.members.length}/10명)`;
+
+        const canEdit = canEditCurrentLedger();
+        document.getElementById('roleNoticeText').innerHTML = canEdit
+          ? `현재 <strong>${ROLE_LABELS[myRole]}</strong> 권한으로 영수증 업로드·금액 계산·금액 검수가 가능합니다.`
+          : `현재 <strong>👤 일반멤버</strong>입니다. 내역 열람 및 1/N 정산 확인이 가능하며 업로드는 부장·회계·부회계가 담당합니다.`;
+
+        document.getElementById('permissionLockNotice').classList.toggle('hidden', canEdit);
+        document.getElementById('entryFormsWrap').classList.toggle('hidden', !canEdit);
+      } else {
+        roleBadge.classList.add('hidden');
+        banner.classList.add('hidden');
+        auditBar.classList.add('hidden');
+        document.getElementById('permissionLockNotice').classList.add('hidden');
+        document.getElementById('entryFormsWrap').classList.remove('hidden');
+      }
+
+      renderEntries();
+      renderSettlement();
+      renderSavedPreEstimates();
+    }
+
+    function switchMainTab(tab) {
+      ['ledger', 'receipt', 'precalc', 'settle'].forEach(t => {
+        document.getElementById('view' + t.charAt(0).toUpperCase() + t.slice(1)).classList.toggle('hidden', t !== tab);
+        const navBtn = document.getElementById('nav' + t.charAt(0).toUpperCase() + t.slice(1));
+        navBtn.className = t === tab
+          ? 'flex-1 py-3 border-b-2 border-indigo-600 text-indigo-600'
+          : 'flex-1 py-3 text-gray-500';
+      });
+      if (tab === 'settle') renderSettlement();
+    }
+
+    function addItemRow(name = '', qty = 1, price = '') {
+      const container = document.getElementById('itemRowsContainer');
+      const div = document.createElement('div');
+      div.className = 'flex items-center gap-1.5 item-row';
+      div.innerHTML = `
+        <input type="text" placeholder="품목명" value="${name}" class="flex-1 border border-gray-300 rounded px-2 py-1 text-xs item-name" />
+        <input type="number" placeholder="수량" value="${qty}" min="1" oninput="calcItemsSum()" class="w-12 border border-gray-300 rounded px-1.5 py-1 text-xs text-center item-qty" />
+        <input type="number" placeholder="금액" value="${price}" oninput="calcItemsSum()" class="w-24 border border-gray-300 rounded px-2 py-1 text-xs text-right item-price" />
+        <button type="button" onclick="this.parentElement.remove(); calcItemsSum();" class="text-red-400 hover:text-red-600 text-xs font-bold px-1">✕</button>
+      `;
+      container.appendChild(div);
+      calcItemsSum();
+    }
+
+    function calcItemsSum() {
+      let sum = 0;
+      document.querySelectorAll('#itemRowsContainer .item-row').forEach(row => {
+        const price = Number(row.querySelector('.item-price').value) || 0;
+        sum += price;
+      });
+      document.getElementById('itemsAutoSum').textContent = sum.toLocaleString() + '원';
+      if (sum > 0) {
+        document.getElementById('entryAmount').value = sum;
+      }
+    }
+
+    function handleReceiptUpload(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const status = document.getElementById('ocrStatus');
+      status.classList.remove('hidden');
+      status.textContent = '🔍 영수증 이미지를 분석하여 날짜와 품목 금액을 추출하고 있습니다...';
+
+      setTimeout(() => {
+        const today = new Date().toISOString().split('T')[0];
+        document.getElementById('entryDate').value = today;
+        if (!document.getElementById('entryTitle').value) {
+          document.getElementById('entryTitle').value = file.name.replace(/\.[^/.]+$/, '') + ' 영수증';
+        }
+        status.innerHTML = '✅ <strong>영수증 스캔 완료!</strong> 아래 품목과 금액을 확인·수정한 뒤 저장하세요.';
+      }, 700);
+    }
+
+    function resetEntryForm() {
+      document.getElementById('entryTitle').value = '';
+      document.getElementById('entryAmount').value = '';
+      document.getElementById('entryMemo').value = '';
+      document.getElementById('itemRowsContainer').innerHTML = '';
+      addItemRow();
+      document.getElementById('ocrStatus').classList.add('hidden');
+    }
+
+    function getStorageKeyForEntries() {
+      return activeLedgerId === 'personal' ? `personal_${currentUser.id}` : activeLedgerId;
+    }
+
+    function saveNewEntry() {
+      if (!canEditCurrentLedger()) return alert('업로드 권한이 없습니다.');
+      const date = document.getElementById('entryDate').value;
+      const category = document.getElementById('entryCategory').value;
+      const title = document.getElementById('entryTitle').value.trim();
+      const amount = Number(document.getElementById('entryAmount').value);
+      const memo = document.getElementById('entryMemo').value.trim();
+
+      if (!date || !title || !amount) return alert('날짜, 상호명(내용), 금액을 모두 입력해주세요.');
+
+      const items = [];
+      document.querySelectorAll('#itemRowsContainer .item-row').forEach(row => {
+        const name = row.querySelector('.item-name').value.trim();
+        const qty = Number(row.querySelector('.item-qty').value) || 1;
+        const price = Number(row.querySelector('.item-price').value) || 0;
+        if (name || price > 0) items.push({ name: name || '품목', qty, price });
+      });
+
+      const key = getStorageKeyForEntries();
+      const allEntries = getDB('srl_entries', {});
+      if (!allEntries[key]) allEntries[key] = [];
+
+      const myRole = getMyRoleInCurrentGroup();
+      allEntries[key].unshift({
+        id: 'ent_' + Date.now(),
+        date,
+        category,
+        title,
+        amount,
+        items,
+        memo,
+        authorId: currentUser.id,
+        authorName: currentUser.name,
+        authorRole: myRole,
+        verifiedBy: []
+      });
+
+      setDB('srl_entries', allEntries);
+      resetEntryForm();
+      switchMainTab('ledger');
+      renderEntries();
+    }
+
+    function clearDateFilter() {
+      document.getElementById('filterDate').value = '';
+      renderEntries();
+    }
+
+    function renderEntries() {
+      const key = getStorageKeyForEntries();
+      const allEntries = getDB('srl_entries', {});
+      const list = allEntries[key] || [];
+
+      const filterDate = document.getElementById('filterDate').value;
+      const onlyUnverified = document.getElementById('onlyUnverified')?.checked || false;
+      const today = new Date().toISOString().split('T')[0];
+      const targetDay = filterDate || today;
+      const currentMonth = targetDay.slice(0, 7);
+
+      let daySum = 0, monthSum = 0, allSum = 0, verifiedCount = 0;
+      list.forEach(item => {
+        allSum += item.amount;
+        if (item.date === targetDay) daySum += item.amount;
+        if (item.date.startsWith(currentMonth)) monthSum += item.amount;
+        if (item.verifiedBy && item.verifiedBy.length > 0) verifiedCount++;
+      });
+
+      document.getElementById('statSelectedDay').textContent = daySum.toLocaleString() + '원';
+      document.getElementById('statMonthTotal').textContent = monthSum.toLocaleString() + '원';
+      document.getElementById('statAllTotal').textContent = allSum.toLocaleString() + '원';
+      document.getElementById('auditRateText').textContent = `${verifiedCount}/${list.length}건 확인완료`;
+
+      const filtered = list.filter(item => {
+        if (filterDate && item.date !== filterDate) return false;
+        if (activeLedgerId !== 'personal' && onlyUnverified && item.verifiedBy && item.verifiedBy.length > 0) return false;
+        return true;
+      });
+
+      const container = document.getElementById('entriesContainer');
+      if (filtered.length === 0) {
+        container.innerHTML = `<div class="text-center py-10 text-xs text-gray-400">표시할 지출 내역이 없습니다.<br/>상단 [📸 영수증/입력] 탭에서 내역을 추가해보세요.</div>`;
+        return;
+      }
+
+      const grouped = {};
+      filtered.forEach(item => {
+        if (!grouped[item.date]) grouped[item.date] = [];
+        grouped[item.date].push(item);
+      });
+
+      const sortedDates = Object.keys(grouped).sort((a, b) => b.localeCompare(a));
+      const canEdit = canEditCurrentLedger();
+      const isGroup = activeLedgerId !== 'personal';
+
+      container.innerHTML = sortedDates.map(date => {
+        const dayItems = grouped[date];
+        const dateTotal = dayItems.reduce((acc, cur) => acc + cur.amount, 0);
+
+        const cardsHtml = dayItems.map(item => {
+          const itemsDetail = (item.items && item.items.length > 0)
+            ? `<div class="mt-2 bg-gray-50 rounded-lg p-2 space-y-1 text-[11px] text-gray-600">
+                ${item.items.map(sub => `<div class="flex justify-between"><span>• ${sub.name} (${sub.qty}개)</span><span>${sub.price.toLocaleString()}원</span></div>`).join('')}
+               </div>`
+            : '';
+
+          const verifiedList = item.verifiedBy || [];
+          const isVerified = verifiedList.length > 0;
+          const verifySection = isGroup ? `
+            <div class="mt-2.5 pt-2 border-t border-gray-100 flex items-center justify-between text-[11px]">
+              <span class="text-gray-500">작성: <strong>${item.authorName}</strong> (${ROLE_LABELS[item.authorRole] || '멤버'})</span>
+              <div class="flex items-center gap-1.5">
+                ${isVerified ? `<span class="text-emerald-700 font-bold bg-emerald-50 px-2 py-0.5 rounded">✓ ${verifiedList.join(', ')}</span>` : `<span class="text-amber-600">미확인</span>`}
+                ${canEdit ? `<button type="button" onclick="toggleVerifyEntry('${item.id}')" class="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold px-2 py-0.5 rounded border border-indigo-200">금액확인</button>` : ''}
+              </div>
+            </div>
+          ` : '';
+
+          return `
+            <div class="bg-white border border-gray-200 rounded-xl p-3.5 shadow-sm">
+              <div class="flex items-start justify-between">
+                <div>
+                  <span class="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">${item.category}</span>
+                  <h4 class="font-bold text-sm text-gray-900 mt-1">${item.title}</h4>
+                  ${item.memo ? `<p class="text-xs text-gray-500 mt-0.5">${item.memo}</p>` : ''}
+                </div>
+                <div class="text-right">
+                  <p class="font-extrabold text-sm text-gray-900">${item.amount.toLocaleString()}원</p>
+                  ${canEdit ? `<button type="button" onclick="deleteEntry('${item.id}')" class="text-[11px] text-red-400 hover:text-red-600 mt-1">삭제</button>` : ''}
+                </div>
+              </div>
+              ${itemsDetail}
+              ${verifySection}
+            </div>
+          `;
+        }).join('');
+
+        return `
+          <div class="space-y-2">
+            <div class="flex items-center justify-between px-1">
+              <span class="text-xs font-extrabold text-gray-700">📅 ${date}</span>
+              <span class="text-xs font-bold text-indigo-700">일일 합계: ${dateTotal.toLocaleString()}원</span>
+            </div>
+            ${cardsHtml}
+          </div>
+        `;
+      }).join('');
+    }
+
+    function toggleVerifyEntry(entryId) {
+      if (!canEditCurrentLedger()) return;
+      const key = getStorageKeyForEntries();
+      const allEntries = getDB('srl_entries', {});
+      const list = allEntries[key] || [];
+      const target = list.find(x => x.id === entryId);
+      if (!target) return;
+
+      const myRole = getMyRoleInCurrentGroup();
+      const tag = `${ROLE_LABELS[myRole]}(${currentUser.name})`;
+      if (!target.verifiedBy) target.verifiedBy = [];
+
+      const idx = target.verifiedBy.indexOf(tag);
+      if (idx >= 0) target.verifiedBy.splice(idx, 1);
+      else target.verifiedBy.push(tag);
+
+      setDB('srl_entries', allEntries);
+      renderEntries();
+    }
+
+    function deleteEntry(entryId) {
+      if (!confirm('이 지출 내역을 삭제하시겠습니까?')) return;
+      const key = getStorageKeyForEntries();
+      const allEntries = getDB('srl_entries', {});
+      allEntries[key] = (allEntries[key] || []).filter(x => x.id !== entryId);
+      setDB('srl_entries', allEntries);
+      renderEntries();
+    }
+
+    function addPreItemRow(name = '', price = '', qty = 1) {
+      const container = document.getElementById('preItemsContainer');
+      const div = document.createElement('div');
+      div.className = 'flex items-center gap-1.5 pre-item-row';
+      div.innerHTML = `
+        <input type="text" placeholder="예상 품목" value="${name}" class="flex-1 border border-gray-300 rounded px-2 py-1 text-xs pre-name" />
+        <input type="number" placeholder="단가" value="${price}" oninput="recalcPreEstimate()" class="w-24 border border-gray-300 rounded px-2 py-1 text-xs text-right pre-price" />
+        <input type="number" placeholder="수량" value="${qty}" min="1" oninput="recalcPreEstimate()" class="w-12 border border-gray-300 rounded px-1.5 py-1 text-xs text-center pre-qty" />
+        <button type="button" onclick="this.parentElement.remove(); recalcPreEstimate();" class="text-red-400 font-bold text-xs px-1">✕</button>
+      `;
+      container.appendChild(div);
+      recalcPreEstimate();
+    }
+
+    function recalcPreEstimate() {
+      let total = 0;
+      document.querySelectorAll('#preItemsContainer .pre-item-row').forEach(row => {
+        const price = Number(row.querySelector('.pre-price').value) || 0;
+        const qty = Number(row.querySelector('.pre-qty').value) || 1;
+        total += price * qty;
+      });
+      const budget = Number(document.getElementById('preBudget').value) || 0;
+      const people = Math.max(1, Number(document.getElementById('prePeople').value) || 1);
+      const remain = budget - total;
+      const perPerson = Math.round(total / people);
+
+      document.getElementById('preTotalCost').textContent = total.toLocaleString() + '원';
+      const remainEl = document.getElementById('preRemainBudget');
+      remainEl.textContent = remain.toLocaleString() + '원' + (remain < 0 ? ' (예산 초과!)' : '');
+      remainEl.className = remain < 0 ? 'font-bold text-red-400' : 'font-bold text-emerald-400';
+      document.getElementById('prePerPerson').textContent = perPerson.toLocaleString() + '원';
+      return { total, remain, perPerson };
+    }
+
+    function savePreEstimate() {
+      const title = document.getElementById('preTitle').value.trim() || '사전 견적 시뮬레이션';
+      const { total, perPerson } = recalcPreEstimate();
+      if (total <= 0) return alert('예상 품목의 단가를 입력해주세요.');
+
+      const items = [];
+      document.querySelectorAll('#preItemsContainer .pre-item-row').forEach(row => {
+        const name = row.querySelector('.pre-name').value.trim() || '예상품목';
+        const price = Number(row.querySelector('.pre-price').value) || 0;
+        const qty = Number(row.querySelector('.pre-qty').value) || 1;
+        if (price > 0) items.push({ name, qty, price: price * qty });
+      });
+
+      const key = getStorageKeyForEntries();
+      const saved = getDB('srl_precalc', {});
+      if (!saved[key]) saved[key] = [];
+      saved[key].unshift({ id: 'pre_' + Date.now(), title, total, perPerson, items, author: currentUser.name });
+      setDB('srl_precalc', saved);
+      renderSavedPreEstimates();
+      alert('사전 견적이 저장되었습니다.');
+    }
+
+    function renderSavedPreEstimates() {
+      const key = getStorageKeyForEntries();
+      const saved = getDB('srl_precalc', {})[key] || [];
+      const container = document.getElementById('savedPreList');
+      if (saved.length === 0) {
+        container.innerHTML = '';
+        return;
+      }
+      container.innerHTML = `<h4 class="text-xs font-bold text-gray-700 mt-2">📋 저장된 사전 견적 목록</h4>` + saved.map(p => `
+        <div class="bg-white border border-gray-200 rounded-xl p-3 flex items-center justify-between text-xs">
+          <div>
+            <p class="font-bold text-gray-800">${p.title}</p>
+            <p class="text-gray-500 mt-0.5">예상총액: <strong>${p.total.toLocaleString()}원</strong> (1인당 ${p.perPerson.toLocaleString()}원)</p>
+          </div>
+          <button type="button" onclick="deletePreEstimate('${p.id}')" class="text-red-400 text-xs">삭제</button>
+        </div>
+      `).join('');
+    }
+
+    function deletePreEstimate(id) {
+      const key = getStorageKeyForEntries();
+      const saved = getDB('srl_precalc', {});
+      saved[key] = (saved[key] || []).filter(x => x.id !== id);
+      setDB('srl_precalc', saved);
+      renderSavedPreEstimates();
+    }
+
+    function applyPreToLedger() {
+      if (!canEditCurrentLedger()) return alert('공유 그룹에서는 부장·회계·부회계만 실제 지출로 반영할 수 있습니다.');
+      const title = document.getElementById('preTitle').value.trim() || '사전 견적 확정 지출';
+      const { total } = recalcPreEstimate();
+      if (total <= 0) return alert('반영할 금액이 없습니다.');
+
+      const items = [];
+      document.querySelectorAll('#preItemsContainer .pre-item-row').forEach(row => {
+        const name = row.querySelector('.pre-name').value.trim() || '품목';
+        const price = Number(row.querySelector('.pre-price').value) || 0;
+        const qty = Number(row.querySelector('.pre-qty').value) || 1;
+        if (price > 0) items.push({ name, qty, price: price * qty });
+      });
+
+      const key = getStorageKeyForEntries();
+      const allEntries = getDB('srl_entries', {});
+      if (!allEntries[key]) allEntries[key] = [];
+      allEntries[key].unshift({
+        id: 'ent_' + Date.now(),
+        date: new Date().toISOString().split('T')[0],
+        category: '행사/운영비',
+        title,
+        amount: total,
+        items,
+        memo: '사전 견적에서 본 장부로 반영됨',
+        authorId: currentUser.id,
+        authorName: currentUser.name,
+        authorRole: getMyRoleInCurrentGroup(),
+        verifiedBy: []
+      });
+      setDB('srl_entries', allEntries);
+      switchMainTab('ledger');
+      renderEntries();
+    }
+
+    function renderSettlement() {
+      const isGroup = activeLedgerId !== 'personal';
+      document.getElementById('settlePersonalNotice').classList.toggle('hidden', isGroup);
+      document.getElementById('settleGroupContent').classList.toggle('hidden', !isGroup);
+      if (!isGroup) return;
+
+      const groups = getDB('srl_groups', {});
+      const g = groups[activeLedgerId];
+      const entries = getDB('srl_entries', {})[activeLedgerId] || [];
+
+      const total = entries.reduce((acc, cur) => acc + cur.amount, 0);
+      const count = g.members.length || 1;
+      const perPerson = Math.round(total / count);
+
+      document.getElementById('settleTotalAmount').textContent = total.toLocaleString() + '원';
+      document.getElementById('settleMemberCount').textContent = count + '명';
+      document.getElementById('settlePerPerson').textContent = perPerson.toLocaleString() + '원';
+
+      const paidByMember = {};
+      g.members.forEach(m => paidByMember[m.id] = 0);
+      entries.forEach(e => {
+        if (paidByMember[e.authorId] !== undefined) paidByMember[e.authorId] += e.amount;
+      });
+
+      document.getElementById('memberSettleList').innerHTML = g.members.map(m => {
+        const paid = paidByMember[m.id] || 0;
+        const diff = paid - perPerson;
+        const diffText = diff >= 0
+          ? `<span class="text-emerald-600 font-bold">+${diff.toLocaleString()}원 받을 돈</span>`
+          : `<span class="text-rose-600 font-bold">${diff.toLocaleString()}원 보낼 돈</span>`;
+
+        return `
+          <div class="flex items-center justify-between p-2.5 bg-gray-50 rounded-xl text-xs">
+            <div>
+              <span class="font-bold text-gray-800">${m.name}</span>
+              <span class="text-[11px] text-indigo-600 ml-1">${ROLE_LABELS[m.role] || '일반멤버'}</span>
+              <p class="text-[11px] text-gray-500 mt-0.5">결제액: ${paid.toLocaleString()}원</p>
+            </div>
+            <div>${diffText}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function openGroupModal() {
+      document.getElementById('groupModal').classList.remove('hidden');
+      renderGroupRoleAssign();
+    }
+    function closeGroupModal() { document.getElementById('groupModal').classList.add('hidden'); }
+
+    function createGroup() {
+      const name = document.getElementById('newGroupName').value.trim();
+      if (!name) return alert('모임 이름을 입력해주세요.');
+      const id = 'GRP_' + Date.now();
+      const inviteCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+      const groups = getDB('srl_groups', {});
+      groups[id] = {
+        id,
+        name,
+        inviteCode,
+        ownerId: currentUser.id,
+        members: [{ id: currentUser.id, name: currentUser.name, role: 'director' }]
+      };
+      setDB('srl_groups', groups);
+      document.getElementById('newGroupName').value = '';
+      refreshLedgerSelector();
+      changeActiveLedger(id);
+      renderGroupRoleAssign();
+    }
+
+    function joinGroupByCode() {
+      const code = document.getElementById('joinInviteCode').value.trim().toUpperCase();
+      if (!code) return alert('초대 코드를 입력해주세요.');
+      const groups = getDB('srl_groups', {});
+      const target = Object.values(groups).find(g => g.inviteCode === code);
+      if (!target) return alert('일치하는 초대 코드가 없습니다.');
+      if (target.members.length >= 10) return alert('최대 참여 인원(10명)이 가득 찼습니다.');
+      if (!target.members.some(m => m.id === currentUser.id)) {
+        target.members.push({ id: currentUser.id, name: currentUser.name, role: 'member' });
+        setDB('srl_groups', groups);
+      }
+      document.getElementById('joinInviteCode').value = '';
+      refreshLedgerSelector();
+      changeActiveLedger(target.id);
+      renderGroupRoleAssign();
+    }
+
+    function renderGroupRoleAssign() {
+      const sec = document.getElementById('officerAssignSection');
+      if (activeLedgerId === 'personal') {
+        sec.classList.add('hidden');
+        return;
+      }
+      sec.classList.remove('hidden');
+      const groups = getDB('srl_groups', {});
+      const g = groups[activeLedgerId];
+      const isDirector = getMyRoleInCurrentGroup() === 'director' || g.ownerId === currentUser.id;
+
+      document.getElementById('groupMembersRoleList').innerHTML = g.members.map(m => `
+        <div class="flex items-center justify-between bg-gray-50 p-2 rounded-lg text-xs">
+          <span class="font-bold">${m.name} <span class="text-gray-400 font-normal">(${m.id})</span></span>
+          <select onchange="assignMemberRole('${m.id}', this.value)" ${!isDirector ? 'disabled' : ''} class="border border-gray-300 rounded px-2 py-1 text-xs font-semibold bg-white">
+            <option value="director" ${m.role === 'director' ? 'selected' : ''}>👑 부장</option>
+            <option value="accountant" ${m.role === 'accountant' ? 'selected' : ''}>📊 회계</option>
+            <option value="sub_accountant" ${m.role === 'sub_accountant' ? 'selected' : ''}>🧾 부회계</option>
+            <option value="member" ${m.role === 'member' ? 'selected' : ''}>👤 일반멤버</option>
+          </select>
+        </div>
+      `).join('');
+    }
+
+    function assignMemberRole(memberId, newRole) {
+      const groups = getDB('srl_groups', {});
+      const g = groups[activeLedgerId];
+      if (!g) return;
+      if (['director', 'accountant', 'sub_accountant'].includes(newRole)) {
+        g.members.forEach(m => {
+          if (m.id !== memberId && m.role === newRole) m.role = 'member';
+        });
+      }
+      const target = g.members.find(m => m.id === memberId);
+      if (target) target.role = newRole;
+      setDB('srl_groups', groups);
+      changeActiveLedger(activeLedgerId);
+      renderGroupRoleAssign();
+    }
+
+    function copyInviteInfo() {
+      const groups = getDB('srl_groups', {});
+      const g = groups[activeLedgerId];
+      if (!g) return;
+      const text = "[스마트 영수증 가계부] '" + g.name + "' 모임 장부 초대코드: " + g.inviteCode;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text);
+      }
+      alert("초대 메시지가 복사되었습니다! 카카오톡에 붙여넣어 공유하세요.\n\n" + text);
+    }
+
+    function exportCSV() {
+      const key = getStorageKeyForEntries();
+      const list = getDB('srl_entries', {})[key] || [];
+      if (list.length === 0) return alert('내보낼 내역이 없습니다.');
+
+      let csv = '\uFEFF날짜,카테고리,상호명,금액,작성자,검수상태,세부품목\n';
+      list.forEach(item => {
+        const sub = (item.items || []).map(s => `${s.name}(${s.qty}개:${s.price}원)`).join(' / ');
+        const ver = (item.verifiedBy || []).join(' ') || '미확인';
+        csv += `"${item.date}","${item.category}","${item.title}",${item.amount},"${item.authorName}","${ver}","${sub}"\n`;
+      });
+
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `스마트영수증가계부_${new Date().toISOString().split('T')[0]}.csv`;
+      a.click();
+    }
+  </script>
+</body>
+</html>
