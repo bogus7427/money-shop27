@@ -1,7 +1,7 @@
 // Vercel Serverless Function: 영수증 사진 → Gemini로 내용 인식
 // 필요한 환경변수: GEMINI_API_KEY (서버 전용), VITE_APP_PASSCODE (무단 호출 방지)
 
-const MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const CATEGORIES = ["식비", "간식", "교통", "숙박", "입장·체험", "사역·선교", "기타"];
 
 const schema = {
