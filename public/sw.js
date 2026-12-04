@@ -1,4 +1,4 @@
-const CACHE_NAME = "moa-app-v1";
+const CACHE_NAME = "moa-app-v2";
 const APP_SHELL = "/";
 
 self.addEventListener("install", (event) => {
