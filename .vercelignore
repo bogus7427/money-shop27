@@ -1,2 +1,9 @@
-api/
 .azure/
+api/src/
+api/migrations/
+api/node_modules/
+api/dist/
+api/host.json
+api/package.json
+api/package-lock.json
+api/tsconfig.json

@@ -199,3 +199,32 @@ export async function fetchKrwRate(code: string): Promise<FetchedRate> {
     updatedAt: new Date((body.time_last_update_unix ?? Date.now() / 1000) * 1000).toISOString(),
   };
 }
+
+/* ---------- 영수증 AI 인식 (Vercel /api/scan-receipt → Gemini) ---------- */
+
+export interface ScannedReceipt {
+  merchant: string;
+  date: string;
+  total: number;
+  currency: string;
+  category: string;
+  memo: string;
+}
+
+const blobToBase64 = (blob: Blob) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onerror = () => reject(new Error("이미지를 읽지 못했습니다."));
+  reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+  reader.readAsDataURL(blob);
+});
+
+export async function scanReceipt(blob: Blob, currencyHint: string): Promise<ScannedReceipt> {
+  const response = await fetch("/api/scan-receipt", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-app-passcode": import.meta.env.VITE_APP_PASSCODE ?? "" },
+    body: JSON.stringify({ image: await blobToBase64(blob), currencyHint }),
+  });
+  const body = await response.json().catch(() => null) as (ScannedReceipt & { error?: string }) | null;
+  if (!response.ok || !body) throw new Error(body?.error ?? "영수증을 인식하지 못했어요. 직접 입력해 주세요.");
+  return body;
+}

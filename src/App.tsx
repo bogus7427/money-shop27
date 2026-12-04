@@ -10,6 +10,7 @@ import {
   loadSettings,
   removeReceipt,
   saveSettings,
+  scanReceipt,
   supabaseConfigured,
   updateExpense,
   uploadReceipt,
@@ -181,6 +182,8 @@ function Ledger({ onLock }: { onLock: () => void }) {
   const [keepExistingReceipt, setKeepExistingReceipt] = useState(true);
   const [saving, setSaving] = useState<"" | "압축 중" | "업로드 중" | "저장 중">("");
   const [settingsForm, setSettingsForm] = useState({ tripName: "", currencyCode: "", exchangeRate: "", budgetKrw: "", authors: "" });
+  const [scanning, setScanning] = useState(false);
+  const scanRequestRef = useRef(0);
   const [rateStatus, setRateStatus] = useState("");
   const rateRequestRef = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -244,6 +247,8 @@ function Ledger({ onLock }: { onLock: () => void }) {
   /* ---------- 내비게이션 ---------- */
   const switchPage = (next: Page) => { setPage(next); setMenuOpen(false); };
   const resetEntry = () => {
+    scanRequestRef.current += 1;
+    setScanning(false);
     setEditing(null);
     setEntry(emptyEntry(settings));
     setReceiptFile(null);
@@ -280,8 +285,43 @@ function Ledger({ onLock }: { onLock: () => void }) {
     }
     setReceiptFile(file);
     setReceiptPreview(URL.createObjectURL(file));
+    void autoFillFromReceipt(file);
+  };
+  /** 사진을 AI로 읽어 사용처·날짜·금액·통화·분류·메모를 자동으로 채웁니다. 작성자는 건드리지 않습니다. */
+  const autoFillFromReceipt = async (file: File) => {
+    const request = ++scanRequestRef.current;
+    setScanning(true);
+    try {
+      const blob = await compressImage(file, 1000, 0.75);
+      const result = await scanReceipt(blob, settings.currencyCode);
+      if (request !== scanRequestRef.current) return;
+      if (!result.merchant && !result.total) {
+        setToast("영수증 내용을 읽지 못했어요. 직접 입력해 주세요.");
+        return;
+      }
+      const isKrw = result.currency === "KRW";
+      const otherCurrency = !isKrw && result.currency && result.currency !== settings.currencyCode;
+      setEntry((current) => ({
+        ...current,
+        merchant: result.merchant || current.merchant,
+        date: result.date || current.date,
+        category: (CATEGORIES as string[]).includes(result.category) ? result.category as Category : current.category,
+        currency: isKrw ? "KRW" : "LOCAL",
+        amount: result.total ? String(result.total) : current.amount,
+        memo: result.memo || current.memo,
+      }));
+      setToast(otherCurrency
+        ? `영수증 통화가 ${result.currency}로 보여요. 설정 통화(${settings.currencyCode})와 달라요. 금액을 확인해 주세요.`
+        : "영수증 내용을 자동으로 채웠어요. 확인 후 저장해 주세요.");
+    } catch (error) {
+      if (request === scanRequestRef.current) setToast(error instanceof Error ? error.message : "영수증을 인식하지 못했어요.");
+    } finally {
+      if (request === scanRequestRef.current) setScanning(false);
+    }
   };
   const clearReceipt = () => {
+    scanRequestRef.current += 1;
+    setScanning(false);
     setReceiptFile(null);
     setReceiptPreview(null);
     setKeepExistingReceipt(false);
@@ -511,7 +551,7 @@ function Ledger({ onLock }: { onLock: () => void }) {
             <div className="receipt-layout">
               <div className="receipt-left">
                 <div className={`upload-card ${receiptPreview ? "has-receipt" : ""}`}>
-                  <div className="upload-card-head"><span className="upload-icon"><Icon name="camera" size={20} /></span><div><strong>영수증 사진 (선택)</strong><span>업로드 전 자동 압축 · 가로 1000px / JPEG 75%</span></div></div>
+                  <div className="upload-card-head"><span className="upload-icon"><Icon name="camera" size={20} /></span><div><strong>영수증 사진 (선택)</strong><span>찍으면 AI가 내용을 자동으로 채워요</span></div></div>
                   {receiptPreview ? <div className="receipt-preview"><img src={receiptPreview} alt="영수증 미리보기" /><div className="receipt-preview-caption"><span><Icon name="image" size={15} /> {receiptFile?.name ?? "저장된 영수증"}</span><button type="button" onClick={clearReceipt}>사진 빼기</button></div></div> :
                     <button type="button" className="drop-zone" onClick={() => fileInput.current?.click()} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); const file = event.dataTransfer.files[0]; if (file) onReceiptFile({ target: { files: [file], value: "" } } as unknown as ChangeEvent<HTMLInputElement>); }}>
                       <span className="drop-icon"><Icon name="upload" size={21} /></span><strong>영수증 사진을 끌어놓거나</strong><span>파일 찾아보기</span><small>카메라로 촬영하거나 앨범에서 선택하세요</small>
@@ -523,6 +563,7 @@ function Ledger({ onLock }: { onLock: () => void }) {
                 </div>
               </div>
               <form className="receipt-form panel" onSubmit={saveEntry}>
+                {scanning && <div className="scanning"><span className="spinner" /><strong>영수증을 읽고 있어요</strong><small>사용처, 날짜, 금액을 자동으로 채우는 중… (직접 입력해도 돼요)</small></div>}
                 <div className="form-grid">
                   <label className="field"><span>결제 날짜</span><input type="date" value={entry.date} onChange={(event) => setEntry({ ...entry, date: event.target.value })} required /></label>
                   <label className="field"><span>분류</span><select value={entry.category} onChange={(event) => setEntry({ ...entry, category: event.target.value as Category })}>{CATEGORIES.map((category) => <option key={category}>{category}</option>)}</select></label>
