@@ -172,3 +172,30 @@ export async function uploadReceipt(blob: Blob): Promise<{ url: string; path: st
 export async function removeReceipt(path: string): Promise<void> {
   await db().storage.from(RECEIPT_BUCKET).remove([path]);
 }
+
+/* ---------- 실시간 환율 조회 (무료, API 키 불필요 · 하루 1회 갱신) ---------- */
+
+export interface FetchedRate {
+  rate: number;
+  updatedAt: string;
+}
+
+/** 1 {code} = ?원 을 조회합니다. */
+export async function fetchKrwRate(code: string): Promise<FetchedRate> {
+  const currency = code.trim().toUpperCase();
+  if (!/^[A-Z]{3}$/.test(currency)) throw new Error("통화 코드는 영문 3자리예요. 예: THB, PHP, VND");
+  if (currency === "KRW") return { rate: 1, updatedAt: new Date().toISOString() };
+  let response: Response;
+  try {
+    response = await fetch(`https://open.er-api.com/v6/latest/${currency}`);
+  } catch {
+    throw new Error("환율 서버에 연결하지 못했어요. 환율을 직접 입력해 주세요.");
+  }
+  const body = await response.json().catch(() => null) as { result?: string; rates?: Record<string, number>; time_last_update_unix?: number } | null;
+  const rate = body?.rates?.KRW;
+  if (!response.ok || body?.result !== "success" || !rate) throw new Error(`'${currency}' 환율을 찾지 못했어요. 통화 코드를 확인해 주세요.`);
+  return {
+    rate: rate >= 100 ? Math.round(rate * 100) / 100 : Math.round(rate * 10000) / 10000,
+    updatedAt: new Date((body.time_last_update_unix ?? Date.now() / 1000) * 1000).toISOString(),
+  };
+}

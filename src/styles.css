@@ -187,3 +187,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .receipt-viewer img { max-width: min(100%, 900px); max-height: 82vh; object-fit: contain; border-radius: 8px; background: #fff; }
 .receipt-viewer a { color: #dfe3ff; font-size: 12px; }
 .viewer-close { position: absolute; top: 14px; right: 14px; color: #fff; background: rgba(255,255,255,.15); }
+.rate-auto-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: -4px 0 14px; }
+.rate-auto-row .button { padding: 8px 11px; font-size: 11px; }
+.rate-auto-row small { flex: 1 1 180px; color: #7d8197; font-size: 10px; line-height: 1.5; }

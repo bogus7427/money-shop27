@@ -5,6 +5,7 @@ import {
   createExpense,
   deleteExpense,
   ExpenseInput,
+  fetchKrwRate,
   listExpenses,
   loadSettings,
   removeReceipt,
@@ -25,6 +26,13 @@ const AUTH_KEY = "trip-ledger-auth-v1";
 const AUTHOR_KEY = "trip-ledger-author-v1";
 const PASSCODE = import.meta.env.VITE_APP_PASSCODE ?? "";
 
+const CURRENCIES: [string, string][] = [
+  ["USD", "미국 달러"], ["THB", "태국 바트"], ["PHP", "필리핀 페소"], ["VND", "베트남 동"], ["JPY", "일본 엔"],
+  ["CNY", "중국 위안"], ["TWD", "대만 달러"], ["KHR", "캄보디아 리엘"], ["LAK", "라오스 킵"], ["MNT", "몽골 투그릭"],
+  ["IDR", "인도네시아 루피아"], ["MYR", "말레이시아 링깃"], ["SGD", "싱가포르 달러"], ["NPR", "네팔 루피"], ["INR", "인도 루피"],
+  ["KZT", "카자흐스탄 텡게"], ["UZS", "우즈베키스탄 숨"], ["EUR", "유로"], ["GBP", "영국 파운드"], ["AUD", "호주 달러"],
+  ["KES", "케냐 실링"], ["TZS", "탄자니아 실링"], ["UGX", "우간다 실링"],
+];
 const money = (amount: number) => new Intl.NumberFormat("ko-KR").format(Math.round(amount)) + "원";
 const localMoney = (amount: number, code: string) => `${new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 2 }).format(amount)} ${code}`;
 const dateLabel = (date: string) => new Intl.DateTimeFormat("ko-KR", { month: "long", day: "numeric", weekday: "short" }).format(new Date(`${date}T00:00:00`));
@@ -173,6 +181,8 @@ function Ledger({ onLock }: { onLock: () => void }) {
   const [keepExistingReceipt, setKeepExistingReceipt] = useState(true);
   const [saving, setSaving] = useState<"" | "압축 중" | "업로드 중" | "저장 중">("");
   const [settingsForm, setSettingsForm] = useState({ tripName: "", currencyCode: "", exchangeRate: "", budgetKrw: "", authors: "" });
+  const [rateStatus, setRateStatus] = useState("");
+  const rateRequestRef = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
 
@@ -350,8 +360,25 @@ function Ledger({ onLock }: { onLock: () => void }) {
       budgetKrw: String(settings.budgetKrw),
       authors: settings.authors.join(", "),
     });
+    setRateStatus("");
     setModal("settings");
     setMenuOpen(false);
+  };
+  /** 통화 코드를 넣으면 오늘 환율(1 현지화폐 = ?원)을 자동으로 채웁니다. */
+  const loadLiveRate = async (code: string) => {
+    const currency = code.trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(currency)) return;
+    const request = ++rateRequestRef.current;
+    setRateStatus("오늘 환율을 불러오는 중…");
+    try {
+      const { rate, updatedAt } = await fetchKrwRate(currency);
+      if (request !== rateRequestRef.current) return;
+      setSettingsForm((current) => current.currencyCode.trim().toUpperCase() === currency ? { ...current, exchangeRate: String(rate) } : current);
+      setRateStatus(`✓ 1 ${currency} = ${new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 4 }).format(rate)}원 자동 적용 (${new Intl.DateTimeFormat("ko-KR", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(updatedAt))} 기준 시장 환율 · 직접 수정 가능)`);
+    } catch (error) {
+      if (request !== rateRequestRef.current) return;
+      setRateStatus(error instanceof Error ? error.message : "환율을 불러오지 못했어요.");
+    }
   };
   const submitSettings = async (event: FormEvent) => {
     event.preventDefault();
@@ -565,9 +592,15 @@ function Ledger({ onLock }: { onLock: () => void }) {
           <p>여기서 바꾼 값은 서버에 저장되어 모든 담당자에게 똑같이 적용돼요. 이미 저장된 지출은 저장 당시 환율을 유지합니다.</p>
           <label className="field"><span>장부 이름</span><input value={settingsForm.tripName} onChange={(event) => setSettingsForm({ ...settingsForm, tripName: event.target.value })} maxLength={40} /></label>
           <div className="form-grid">
-            <label className="field"><span>현지 통화 코드</span><input value={settingsForm.currencyCode} onChange={(event) => setSettingsForm({ ...settingsForm, currencyCode: event.target.value })} placeholder="USD, PHP, THB…" maxLength={6} required /></label>
+            <label className="field"><span>현지 화폐</span><input list="currency-list" value={settingsForm.currencyCode} onChange={(event) => {
+              const code = event.target.value.toUpperCase();
+              setSettingsForm({ ...settingsForm, currencyCode: code });
+              if (/^[A-Z]{3}$/.test(code)) void loadLiveRate(code);
+            }} placeholder="THB, PHP, VND…" maxLength={3} autoCapitalize="characters" required />
+              <datalist id="currency-list">{CURRENCIES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}</datalist></label>
             <label className="field"><span>기준 환율 <small>1 현지화폐 = ?원</small></span><div className="amount-input"><input type="number" inputMode="decimal" min="0" step="0.0001" value={settingsForm.exchangeRate} onChange={(event) => setSettingsForm({ ...settingsForm, exchangeRate: event.target.value })} required /><span>원</span></div></label>
           </div>
+          <div className="rate-auto-row"><button type="button" className="button button-secondary" onClick={() => void loadLiveRate(settingsForm.currencyCode)}><Icon name="refresh" size={15} /> 오늘 환율 불러오기</button><small>{rateStatus || "통화를 고르면 오늘 환율이 자동으로 들어가요. 환전한 실제 환율로 고쳐도 됩니다."}</small></div>
           <label className="field"><span>전체 예산 (원화)</span><div className="amount-input"><input type="number" inputMode="numeric" min="0" value={settingsForm.budgetKrw} onChange={(event) => setSettingsForm({ ...settingsForm, budgetKrw: event.target.value })} /><span>원</span></div></label>
           <label className="field"><span>작성자 버튼 <small>쉼표로 구분</small></span><input value={settingsForm.authors} onChange={(event) => setSettingsForm({ ...settingsForm, authors: event.target.value })} placeholder="부장, 회계, 교사A, 교사B" /></label>
           <button className="button button-primary modal-submit" type="submit">모두에게 적용</button>
