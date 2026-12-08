@@ -10,6 +10,7 @@ const WON = '#,##0"원"';
 export async function exportExcel(expenses: Expense[], settings: TripSettings): Promise<void> {
   const ExcelJS = (await import("exceljs")).default;
   const book = new ExcelJS.Workbook();
+  book.calcProperties.fullCalcOnLoad = true; // 엑셀에서 열 때 수식 전체 재계산
   const summary = book.addWorksheet("요약");
   const sheet = book.addWorksheet("지출내역", { views: [{ state: "frozen", ySplit: 1 }] });
   const lastRow = expenses.length + EXTRA_ROWS + 1;
@@ -79,13 +80,14 @@ export async function exportExcel(expenses: Expense[], settings: TripSettings): 
   summary.getCell("A2").value = "노란 칸은 직접 고칠 수 있어요. 지출내역 시트에 행을 추가하면 아래 합계가 자동으로 바뀝니다.";
   summary.getCell("A2").font = { color: { argb: "FF888888" }, size: 9 };
 
+  const total = expenses.reduce((sum, e) => sum + e.krwAmount, 0);
   const kv: [string, unknown, string?, boolean?][] = [
     ["예산", settings.budgetKrw, WON, true],
     [`기준 환율 (1 ${settings.currencyCode})`, settings.exchangeRate, '#,##0.####"원"', true],
-    ["총 지출", { formula: `SUM(${range("I")})` }, WON],
-    ["잔액", { formula: "B4-B6" }, WON],
-    ["예산 사용률", { formula: 'IF(B4=0,"",B6/B4)' }, "0.0%"],
-    ["지출 건수", { formula: `COUNT(${range("I")})` }, "0\"건\""],
+    ["총 지출", { formula: `SUM(${range("I")})`, result: total }, WON],
+    ["잔액", { formula: "B4-B6", result: settings.budgetKrw - total }, WON],
+    ["예산 사용률", { formula: 'IF(B4=0,"",B6/B4)', result: settings.budgetKrw ? total / settings.budgetKrw : "" }, "0.0%"],
+    ["지출 건수", { formula: `COUNT(${range("I")})`, result: expenses.length }, "0\"건\""],
   ];
   kv.forEach(([label, value, fmt, input], i) => {
     const r = 4 + i;
@@ -98,7 +100,7 @@ export async function exportExcel(expenses: Expense[], settings: TripSettings): 
   });
   summary.getCell("B7").font = { bold: true, color: { argb: "FFD03A3A" } };
 
-  const table = (startRow: number, title: string, keyHeader: string, keys: (string | Date)[], col: string, keyFmt?: string) => {
+  const table = (startRow: number, title: string, keyHeader: string, keys: (string | Date)[], col: string, pick: (e: Expense) => string, keyFmt?: string) => {
     summary.getCell(`A${startRow}`).value = title;
     summary.getCell(`A${startRow}`).font = { bold: true, size: 13 };
     const head = summary.getRow(startRow + 1);
@@ -110,12 +112,15 @@ export async function exportExcel(expenses: Expense[], settings: TripSettings): 
     });
     keys.forEach((key, i) => {
       const r = startRow + 2 + i;
+      const keyText = key instanceof Date ? key.toISOString().slice(0, 10) : key;
+      const matched = expenses.filter((e) => pick(e) === keyText);
+      const sum = matched.reduce((acc, e) => acc + e.krwAmount, 0);
       summary.getCell(`A${r}`).value = key;
       if (keyFmt) summary.getCell(`A${r}`).numFmt = keyFmt;
-      summary.getCell(`B${r}`).value = { formula: `SUMIF(${range(col)},A${r},${range("I")})` };
+      summary.getCell(`B${r}`).value = { formula: `SUMIF(${range(col)},A${r},${range("I")})`, result: sum } as never;
       summary.getCell(`B${r}`).numFmt = WON;
-      summary.getCell(`C${r}`).value = { formula: `COUNTIF(${range(col)},A${r})` };
-      summary.getCell(`D${r}`).value = { formula: `IF($B$6=0,"",B${r}/$B$6)` };
+      summary.getCell(`C${r}`).value = { formula: `COUNTIF(${range(col)},A${r})`, result: matched.length } as never;
+      summary.getCell(`D${r}`).value = { formula: `IF($B$6=0,"",B${r}/$B$6)`, result: total ? sum / total : "" } as never;
       summary.getCell(`D${r}`).numFmt = "0.0%";
     });
     return startRow + 3 + keys.length;
@@ -123,9 +128,9 @@ export async function exportExcel(expenses: Expense[], settings: TripSettings): 
 
   const authors = [...new Set([...settings.authors, ...expenses.map((e) => e.author)])];
   const dates = [...new Set(sorted.map((e) => e.date))].map((d) => new Date(`${d}T00:00:00Z`));
-  let next = table(11, "분류별 지출", "분류", CATEGORIES, "C");
-  next = table(next, "작성자별 지출", "작성자", authors, "D");
-  table(next, "날짜별 지출", "날짜", dates, "A", "yyyy-mm-dd");
+  let next = table(11, "분류별 지출", "분류", CATEGORIES, "C", (e) => e.category);
+  next = table(next, "작성자별 지출", "작성자", authors, "D", (e) => e.author);
+  table(next, "날짜별 지출", "날짜", dates, "A", (e) => e.date, "yyyy-mm-dd");
 
   const buffer = await book.xlsx.writeBuffer();
   const url = URL.createObjectURL(new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
