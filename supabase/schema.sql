@@ -12,7 +12,7 @@ create table if not exists public.trip_settings (
   currency_code text        not null default 'USD',
   exchange_rate numeric(14,4) not null default 1400 check (exchange_rate > 0), -- 1 현지화폐 = N원
   budget_krw    numeric(14,0) not null default 5000000 check (budget_krw >= 0),
-  authors       text[]      not null default array['부장','회계','교사A','교사B'],
+  authors       text[]      not null default array['교사1','교사2','교사3','교사4','교사5'],
   updated_at    timestamptz not null default now()
 );
 

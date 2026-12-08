@@ -190,3 +190,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .rate-auto-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: -4px 0 14px; }
 .rate-auto-row .button { padding: 8px 11px; font-size: 11px; }
 .rate-auto-row small { flex: 1 1 180px; color: #7d8197; font-size: 10px; line-height: 1.5; }
+.author-editor { display: flex; flex-direction: column; gap: 6px; }
+.author-edit-row { display: flex; align-items: center; gap: 8px; }
+.author-edit-row input { flex: 1; min-width: 0; }
+.rename-hint { flex: none; color: #c4873a; font-size: 10px; }
+.author-editor .small-add { align-self: flex-start; margin-top: 2px; }

@@ -1,5 +1,6 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CATEGORIES, Category, CATEGORY_COLORS, CurrencyMode, DEFAULT_SETTINGS, Expense, toKrw, TripSettings } from "./types";
+import { exportExcel } from "./excel";
 import {
   compressImage,
   createExpense,
@@ -9,6 +10,7 @@ import {
   listExpenses,
   loadSettings,
   removeReceipt,
+  renameAuthor,
   saveSettings,
   scanReceipt,
   supabaseConfigured,
@@ -47,6 +49,13 @@ const hashPasscode = (value: string) => {
   let hash = 2166136261;
   for (const char of `trip-ledger:${value}`) hash = Math.imul(hash ^ char.codePointAt(0)!, 16777619);
   return (hash >>> 0).toString(36);
+};
+const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+interface AuthorRow { key: string; original: string | null; name: string }
+const nextTeacherName = (names: string[]) => {
+  let index = names.length + 1;
+  while (names.includes(`교사${index}`)) index += 1;
+  return `교사${index}`;
 };
 const storageGet = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
 const storageSet = (key: string, value: string | null) => {
@@ -181,7 +190,7 @@ function Ledger({ onLock }: { onLock: () => void }) {
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
   const [keepExistingReceipt, setKeepExistingReceipt] = useState(true);
   const [saving, setSaving] = useState<"" | "압축 중" | "업로드 중" | "저장 중">("");
-  const [settingsForm, setSettingsForm] = useState({ tripName: "", currencyCode: "", exchangeRate: "", budgetKrw: "", authors: "" });
+  const [settingsForm, setSettingsForm] = useState({ tripName: "", currencyCode: "", exchangeRate: "", budgetKrw: "", authors: [] as AuthorRow[] });
   const [scanning, setScanning] = useState(false);
   const scanRequestRef = useRef(0);
   const [rateStatus, setRateStatus] = useState("");
@@ -398,7 +407,7 @@ function Ledger({ onLock }: { onLock: () => void }) {
       currencyCode: settings.currencyCode,
       exchangeRate: String(settings.exchangeRate),
       budgetKrw: String(settings.budgetKrw),
-      authors: settings.authors.join(", "),
+      authors: settings.authors.map((name) => ({ key: uid(), original: name, name })),
     });
     setRateStatus("");
     setModal("settings");
@@ -427,11 +436,30 @@ function Ledger({ onLock }: { onLock: () => void }) {
       currencyCode: settingsForm.currencyCode.trim().toUpperCase() || "USD",
       exchangeRate: Number(settingsForm.exchangeRate),
       budgetKrw: Math.max(0, Number(settingsForm.budgetKrw) || 0),
-      authors: [...new Set(settingsForm.authors.split(",").map((name) => name.trim()).filter(Boolean))],
+      authors: [...new Set(settingsForm.authors.map((row) => row.name.trim()).filter(Boolean))],
     };
     if (!(next.exchangeRate > 0)) return setToast("기준 환율은 0보다 커야 해요.");
+    if (!next.authors.length) return setToast("작성자를 한 명 이상 넣어 주세요.");
+    // 이름을 바꾼 사람은 기존 지출 내역의 작성자 이름도 함께 바꿉니다.
+    const renames = settingsForm.authors
+      .filter((row) => row.original && row.name.trim() && row.name.trim() !== row.original)
+      .map((row) => ({ from: row.original!, to: row.name.trim() }));
     try {
       await saveSettings(next);
+      for (const { from, to } of renames) await renameAuthor(from, to);
+      if (renames.length) {
+        setExpenses((current) => current.map((item) => {
+          const hit = renames.find((rename) => rename.from === item.author);
+          return hit ? { ...item, author: hit.to } : item;
+        }));
+        setEntry((current) => {
+          const hit = renames.find((rename) => rename.from === current.author);
+          return hit ? { ...current, author: hit.to } : current;
+        });
+        const saved = storageGet(AUTHOR_KEY);
+        const hit = renames.find((rename) => rename.from === saved);
+        if (hit) storageSet(AUTHOR_KEY, hit.to);
+      }
       setSettings(next);
       if (!editing) setEntry((current) => ({ ...current, rate: String(next.exchangeRate) }));
       setModal(null);
@@ -441,20 +469,17 @@ function Ledger({ onLock }: { onLock: () => void }) {
     }
   };
 
-  const exportCsv = () => {
-    const rows = [["날짜", "사용처", "분류", "통화", "현지 금액", "적용 환율", "원화 금액", "작성자", "메모", "영수증"], ...filteredExpenses.map((expense) => [
-      expense.date, expense.merchant, expense.category, expense.currency === "LOCAL" ? settings.currencyCode : "KRW",
-      expense.localAmount === null ? "" : String(expense.localAmount), expense.exchangeRate === null ? "" : String(expense.exchangeRate),
-      String(expense.krwAmount), expense.author, expense.memo, expense.receiptUrl ?? "",
-    ])];
-    const csv = "﻿" + rows.map((row) => row.map((field) => `"${field.replaceAll('"', '""')}"`).join(",")).join("\n");
-    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `${settings.tripName}-지출내역.csv`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-    setToast("CSV 파일을 내려받았어요.");
+  const [exporting, setExporting] = useState(false);
+  const downloadExcel = async () => {
+    setExporting(true);
+    try {
+      await exportExcel(expenses, settings);
+      setToast("엑셀 장부를 내려받았어요.");
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "엑셀 파일을 만들지 못했어요.");
+    } finally {
+      setExporting(false);
+    }
   };
 
   const navItems: { id: Page; label: string; icon: IconName }[] = [
@@ -535,7 +560,7 @@ function Ledger({ onLock }: { onLock: () => void }) {
           </section>}
 
           {page === "expenses" && <section>
-            <div className="page-heading heading-with-controls"><div><span className="eyebrow"><span className="eyebrow-dot" /> 모든 담당자 공유</span><h1>지출 내역</h1><p>현지 금액과 원화 환산 금액을 함께 보여드려요. 합계 {money(filteredExpenses.reduce((sum, expense) => sum + expense.krwAmount, 0))}</p></div><div className="heading-actions"><button className="button button-secondary" onClick={exportCsv}><Icon name="download" size={17} /> CSV 내보내기</button><button className="button button-primary" onClick={startNewEntry}><Icon name="plus" size={18} /> 지출 기록</button></div></div>
+            <div className="page-heading heading-with-controls"><div><span className="eyebrow"><span className="eyebrow-dot" /> 모든 담당자 공유</span><h1>지출 내역</h1><p>현지 금액과 원화 환산 금액을 함께 보여드려요. 합계 {money(filteredExpenses.reduce((sum, expense) => sum + expense.krwAmount, 0))}</p></div><div className="heading-actions"><button className="button button-secondary" onClick={downloadExcel} disabled={exporting}><Icon name="download" size={17} /> {exporting ? "만드는 중…" : "엑셀 내보내기"}</button><button className="button button-primary" onClick={startNewEntry}><Icon name="plus" size={18} /> 지출 기록</button></div></div>
             <div className="filter-toolbar">
               <label className="search-field"><Icon name="search" size={17} /><input placeholder="사용처나 메모 검색" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
               <div className="toolbar-right">
@@ -643,7 +668,17 @@ function Ledger({ onLock }: { onLock: () => void }) {
           </div>
           <div className="rate-auto-row"><button type="button" className="button button-secondary" onClick={() => void loadLiveRate(settingsForm.currencyCode)}><Icon name="refresh" size={15} /> 오늘 환율 불러오기</button><small>{rateStatus || "통화를 고르면 오늘 환율이 자동으로 들어가요. 환전한 실제 환율로 고쳐도 됩니다."}</small></div>
           <label className="field"><span>전체 예산 (원화)</span><div className="amount-input"><input type="number" inputMode="numeric" min="0" value={settingsForm.budgetKrw} onChange={(event) => setSettingsForm({ ...settingsForm, budgetKrw: event.target.value })} /><span>원</span></div></label>
-          <label className="field"><span>작성자 버튼 <small>쉼표로 구분</small></span><input value={settingsForm.authors} onChange={(event) => setSettingsForm({ ...settingsForm, authors: event.target.value })} placeholder="부장, 회계, 교사A, 교사B" /></label>
+          <div className="field"><span>작성자 (교사) <small>이름을 누르면 바로 고칠 수 있어요</small></span>
+            <div className="author-editor">
+              {settingsForm.authors.map((row, index) => <div className="author-edit-row" key={row.key}>
+                <Avatar name={row.name || "?"} size="sm" />
+                <input value={row.name} aria-label={`작성자 ${index + 1} 이름`} maxLength={30} placeholder={`교사${index + 1}`} onChange={(event) => setSettingsForm({ ...settingsForm, authors: settingsForm.authors.map((item) => item.key === row.key ? { ...item, name: event.target.value } : item) })} />
+                {row.original && row.name.trim() && row.name.trim() !== row.original && <small className="rename-hint">기존 내역도 변경</small>}
+                <button type="button" className="icon-button subtle" aria-label={`${row.name} 삭제`} onClick={() => setSettingsForm({ ...settingsForm, authors: settingsForm.authors.filter((item) => item.key !== row.key) })}><Icon name="trash" size={15} /></button>
+              </div>)}
+              <button type="button" className="small-add" onClick={() => setSettingsForm({ ...settingsForm, authors: [...settingsForm.authors, { key: uid(), original: null, name: nextTeacherName(settingsForm.authors.map((item) => item.name)) }] })}><Icon name="plus" size={14} /> 교사 추가</button>
+            </div>
+          </div>
           <button className="button button-primary modal-submit" type="submit">모두에게 적용</button>
         </form>
       </div></div>}

@@ -228,3 +228,9 @@ export async function scanReceipt(blob: Blob, currencyHint: string): Promise<Sca
   if (!response.ok || !body) throw new Error(body?.error ?? "영수증을 인식하지 못했어요. 직접 입력해 주세요.");
   return body;
 }
+
+/** 작성자 이름 변경 시 기존 지출 내역의 작성자도 함께 바꿉니다. */
+export async function renameAuthor(from: string, to: string): Promise<void> {
+  const { error } = await db().from("expenses").update({ author: to }).eq("author", from);
+  if (error) throw new Error(`기존 내역의 작성자 이름을 바꾸지 못했습니다: ${error.message}`);
+}

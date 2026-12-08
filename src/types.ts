@@ -43,7 +43,7 @@ export const DEFAULT_SETTINGS: TripSettings = {
   currencyCode: "USD",
   exchangeRate: 1400,
   budgetKrw: 5000000,
-  authors: ["부장", "회계", "교사A", "교사B"],
+  authors: ["교사1", "교사2", "교사3", "교사4", "교사5"],
 };
 
 export const CATEGORIES: Category[] = ["식비", "간식", "교통", "숙박", "입장·체험", "사역·선교", "기타"];
