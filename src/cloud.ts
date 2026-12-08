@@ -218,7 +218,19 @@ const blobToBase64 = (blob: Blob) => new Promise<string>((resolve, reject) => {
   reader.readAsDataURL(blob);
 });
 
+/** 브라우저 안의 tesseract.js OCR로 먼저 읽고, 실패하거나 총액을 못 찾으면 Gemini로 다시 읽습니다. */
 export async function scanReceipt(blob: Blob, currencyHint: string): Promise<ScannedReceipt> {
+  try {
+    const result = await scanWithTesseract(blob, currencyHint);
+    if (result.total > 0) return result;
+    console.warn("OCR에서 총액을 찾지 못해 Gemini로 전환");
+  } catch (ocrError) {
+    console.warn("OCR 실패, Gemini로 전환:", ocrError);
+  }
+  return scanWithGemini(blob, currencyHint);
+}
+
+async function scanWithGemini(blob: Blob, currencyHint: string): Promise<ScannedReceipt> {
   const response = await fetch("/api/scan-receipt", {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-app-passcode": import.meta.env.VITE_APP_PASSCODE ?? "" },
@@ -227,6 +239,59 @@ export async function scanReceipt(blob: Blob, currencyHint: string): Promise<Sca
   const body = await response.json().catch(() => null) as (ScannedReceipt & { error?: string }) | null;
   if (!response.ok || !body) throw new Error(body?.error ?? "영수증을 인식하지 못했어요. 직접 입력해 주세요.");
   return body;
+}
+
+async function scanWithTesseract(blob: Blob, currencyHint: string): Promise<ScannedReceipt> {
+  const { createWorker } = await import("tesseract.js"); // 필요할 때만 불러옵니다
+  const worker = await createWorker(["kor", "eng"]);
+  try {
+    const { data } = await worker.recognize(blob);
+    return parseReceiptText(data.text, currencyHint);
+  } finally {
+    await worker.terminate();
+  }
+}
+
+const CURRENCY_MARKS: [RegExp, string][] = [
+  [/₩|원\b|\bKRW\b/i, "KRW"], [/฿|\bTHB\b|baht/i, "THB"], [/₱|\bPHP\b/i, "PHP"],
+  [/₫|\bVND\b|đ\b/i, "VND"], [/\bUSD\b|US\$/i, "USD"], [/¥|\bJPY\b|円/i, "JPY"], [/€|\bEUR\b/i, "EUR"],
+];
+
+/** OCR 글자에서 가게·날짜·총액·통화를 규칙으로 찾아냅니다. */
+export function parseReceiptText(text: string, currencyHint: string): ScannedReceipt {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const toNumber = (raw: string) => {
+    let s = raw.replace(/\s/g, "");
+    // 1.234,56 형식 → 1234.56, 1,234 → 1234
+    if (/,\d{2}$/.test(s) && s.includes(".")) s = s.replace(/\./g, "").replace(",", ".");
+    else s = s.replace(/,(?=\d{3}(\D|$))/g, "").replace(/\.(?=\d{3}(\D|$))/g, "");
+    const n = Number(s.replace(/[^\d.]/g, ""));
+    return Number.isFinite(n) ? n : 0;
+  };
+  const numbersIn = (line: string) => (line.match(/\d[\d.,\s]*\d|\d/g) ?? []).map(toNumber).filter((n) => n > 0);
+
+  const totalKeyword = /grand\s*total|total|amount\s*due|합\s*계|총\s*액|결제\s*금액|받을\s*금액|청구|tổng|รวม|ยอด/i;
+  const excludeKeyword = /sub\s*total|소\s*계|부가세|vat|tax|change|거스름|할인|cash/i;
+  let total = 0;
+  for (const line of lines) {
+    if (totalKeyword.test(line) && !excludeKeyword.test(line)) {
+      const nums = numbersIn(line);
+      if (nums.length) total = nums[nums.length - 1]; // 마지막 합계 줄이 보통 최종 금액
+    }
+  }
+  if (!total) total = Math.max(0, ...lines.flatMap(numbersIn).filter((n) => n < 100_000_000));
+
+  let date = "";
+  const ymd = text.match(/(20\d{2})[.\-/년\s]+(\d{1,2})[.\-/월\s]+(\d{1,2})/);
+  const dmy = text.match(/\b(\d{1,2})[.\-/](\d{1,2})[.\-/](20\d{2})\b/);
+  if (ymd) date = `${ymd[1]}-${ymd[2].padStart(2, "0")}-${ymd[3].padStart(2, "0")}`;
+  else if (dmy) date = `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+  if (date && Number.isNaN(Date.parse(date))) date = "";
+
+  const merchant = lines.find((line) => /\p{L}{2,}/u.test(line) && !/\d{4}/.test(line))?.slice(0, 100) ?? "";
+  const currency = CURRENCY_MARKS.find(([pattern]) => pattern.test(text))?.[1] ?? currencyHint;
+
+  return { merchant, date, total, currency, category: "기타", memo: "" };
 }
 
 /** 작성자 이름 변경 시 기존 지출 내역의 작성자도 함께 바꿉니다. */
