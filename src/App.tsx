@@ -1121,51 +1121,68 @@ function BatchReceipts({ ledgerId, settings, defaultAuthor, onSaved, onToast, on
   const totalKrw = pending.reduce((sum, item) => sum + krwOf(item), 0);
   const stillScanning = items.some((item) => item.status === "waiting" || item.status === "scanning");
 
+  /** 저장 전 확인. 문제가 있으면 메시지를 돌려줍니다. */
+  const problemOf = (item: BatchItem) => {
+    if (!item.merchant.trim() || !(Number(item.amount) > 0)) return "사용처와 금액을 넣어 주세요.";
+    if (item.currency === "LOCAL" && rateNumber <= 0) return "적용 환율을 확인해 주세요.";
+    return "";
+  };
+  /** 영수증 한 장을 저장합니다. 성공하면 목록에서 빠집니다. */
+  const saveItem = async (item: BatchItem, name: string): Promise<boolean> => {
+    patch(item.key, { status: "saving", error: "" });
+    let uploaded: { url: string; path: string } | null = null;
+    try {
+      uploaded = await uploadReceipt(ledgerId, await compressImage(item.file, 1000, 0.75));
+      const amount = Number(item.amount);
+      const saved = await createExpense(ledgerId, {
+        date: item.date,
+        merchant: item.merchant.trim(),
+        category: item.category,
+        currency: item.currency,
+        localAmount: item.currency === "LOCAL" ? amount : null,
+        exchangeRate: item.currency === "LOCAL" ? rateNumber : null,
+        krwAmount: krwOf(item),
+        memo: item.memo.trim(),
+        author: name,
+        receiptUrl: uploaded.url,
+        receiptPath: uploaded.path,
+      });
+      onSaved(saved, name);
+      removeItem(item);
+      return true;
+    } catch (error) {
+      if (uploaded) void removeReceipt(uploaded.path);
+      patch(item.key, { status: "error", error: error instanceof Error ? error.message : "저장하지 못했어요." });
+      return false;
+    }
+  };
+  const saveOne = async (item: BatchItem) => {
+    const name = author.trim();
+    if (!name) return onToast("작성자를 선택하거나 입력해 주세요.");
+    const problem = problemOf(item);
+    if (problem) { patch(item.key, { status: "error", error: problem }); return onToast(problem); }
+    if (await saveItem(item, name)) onToast(`‘${item.merchant.trim()}’ 영수증을 저장했어요.`);
+  };
   const saveAll = async () => {
     if (saving || !items.length) return;
     const name = author.trim();
     if (!name) return onToast("작성자를 선택하거나 입력해 주세요.");
-    if (items.some((item) => item.currency === "LOCAL") && rateNumber <= 0) return onToast("적용 환율을 확인해 주세요.");
-    const invalid = items.filter((item) => !item.merchant.trim() || !(Number(item.amount) > 0));
+    const targets = itemsRef.current.filter((item) => item.status !== "saving");
+    const invalid = targets.filter((item) => problemOf(item));
     if (invalid.length) {
-      invalid.forEach((item) => patch(item.key, { status: "error", error: "사용처와 금액을 넣어 주세요." }));
+      invalid.forEach((item) => patch(item.key, { status: "error", error: problemOf(item) }));
       return onToast(`${invalid.length}장에 사용처나 금액이 비어 있어요.`);
     }
     setSaving(true);
     let savedCount = 0;
     let failedCount = 0;
-    for (const item of itemsRef.current) {
-      patch(item.key, { status: "saving", error: "" });
-      let uploaded: { url: string; path: string } | null = null;
-      try {
-        uploaded = await uploadReceipt(ledgerId, await compressImage(item.file, 1000, 0.75));
-        const amount = Number(item.amount);
-        const saved = await createExpense(ledgerId, {
-          date: item.date,
-          merchant: item.merchant.trim(),
-          category: item.category,
-          currency: item.currency,
-          localAmount: item.currency === "LOCAL" ? amount : null,
-          exchangeRate: item.currency === "LOCAL" ? rateNumber : null,
-          krwAmount: krwOf(item),
-          memo: item.memo.trim(),
-          author: name,
-          receiptUrl: uploaded.url,
-          receiptPath: uploaded.path,
-        });
-        onSaved(saved, name);
-        removeItem(item);
-        savedCount += 1;
-      } catch (error) {
-        if (uploaded) void removeReceipt(uploaded.path);
-        failedCount += 1;
-        patch(item.key, { status: "error", error: error instanceof Error ? error.message : "저장하지 못했어요." });
-      }
+    for (const item of targets) {
+      if (await saveItem(item, name)) savedCount += 1;
+      else failedCount += 1;
     }
     setSaving(false);
-    const failed = failedCount;
-    onToast(failed ? `${savedCount}장 저장, ${failed}장은 실패했어요. 확인 후 다시 저장해 주세요.` : `영수증 ${savedCount}장을 모두 저장했어요.`);
-    if (!failed) onBack();
+    onToast(failedCount ? `${savedCount}장 저장, ${failedCount}장은 실패했어요. 확인 후 다시 저장해 주세요.` : `영수증 ${savedCount}장을 모두 저장했어요.`);
+    if (!failedCount && !itemsRef.current.length) onBack();
   };
 
   return <section>
@@ -1200,13 +1217,14 @@ function BatchReceipts({ ledgerId, settings, defaultAuthor, onSaved, onToast, on
           <input aria-label="날짜" type="date" value={item.date} onChange={(event) => patch(item.key, { date: event.target.value })} disabled={item.status === "saving"} />
           <select aria-label="분류" value={item.category} onChange={(event) => patch(item.key, { category: event.target.value as Category })} disabled={item.status === "saving"}>{CATEGORIES.map((category) => <option key={category}>{category}</option>)}</select>
         </div>
-        <div className="batch-foot"><span>{money(krwOf(item))}</span>{item.error && <em>{item.error}</em>}</div>
+        <div className="batch-foot"><span>{money(krwOf(item))}</span>{item.error && <em>{item.error}</em>}
+          <button type="button" className="button button-secondary batch-save-one" onClick={() => void saveOne(item)} disabled={saving || item.status === "saving"}>{item.status === "saving" ? <><span className="spinner small dark" /> 저장 중</> : <><Icon name="check" size={15} /> 저장</>}</button></div>
       </div>
     </article>)}</div> : <div className="panel no-expenses"><EmptyState title="아직 사진이 없어요" detail="‘사진 촬영’을 여러 번 누르거나 앨범에서 여러 장을 골라 주세요." /></div>}
 
     {items.length > 0 && <div className="batch-savebar">
-      <div><strong>{items.length}장 · {money(totalKrw)}</strong><small>{stillScanning ? "AI가 읽는 중이에요. 기다리거나 직접 입력해도 돼요." : "내용을 확인한 뒤 저장해 주세요."}</small></div>
-      <button className="button button-primary" onClick={() => void saveAll()} disabled={saving}>{saving ? <><span className="spinner small" /> 저장 중…</> : <><Icon name="check" size={17} /> 모두 저장</>}</button>
+      <div><strong>{items.length}장 · {money(totalKrw)}</strong><small>{stillScanning ? "AI가 읽는 중이에요. 기다리거나 직접 입력해도 돼요." : "한 장씩 ‘저장’하거나 한 번에 ‘전체 저장’하세요."}</small></div>
+      <button className="button button-primary" onClick={() => void saveAll()} disabled={saving}>{saving ? <><span className="spinner small" /> 저장 중…</> : <><Icon name="check" size={17} /> 전체 저장</>}</button>
     </div>}
   </section>;
 }
