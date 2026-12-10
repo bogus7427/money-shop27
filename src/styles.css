@@ -281,3 +281,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
   .top-logout span:not(.avatar) { display: none; }
   .back-button { margin-top: -4px; }
 }
+
+/* ===== 설정 창이 화면보다 길 때 스크롤 ===== */
+.modal-card { max-height: calc(100dvh - 40px); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.modal-heading { position: sticky; top: -19px; z-index: 1; margin: -19px -19px 0; padding: 19px 19px 14px; background: #fff; }
+@media (max-width: 680px) {
+  .modal-backdrop:not(.receipt-viewer) { align-items: flex-end; padding: 12px 0 0; }
+  .modal-backdrop:not(.receipt-viewer) .modal-card { width: 100%; max-height: calc(100dvh - 12px); border-radius: 16px 16px 0 0; padding-bottom: calc(19px + env(safe-area-inset-bottom)); }
+}
