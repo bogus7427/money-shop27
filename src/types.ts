@@ -38,19 +38,22 @@ export interface TripSettings {
   authors: string[];
 }
 
+/** owner = 관리자(설정·멤버 관리·삭제), member = 기록, viewer = 보기만 */
+export type LedgerRole = "owner" | "member" | "viewer";
+export const ROLE_LABELS: Record<LedgerRole, string> = { owner: "관리자", member: "기록", viewer: "보기" };
+
 /** 내가 속한 장부 하나 (사이드바 장부 목록) */
 export interface LedgerSummary {
   id: string;
   name: string;
   inviteCode: string;
-  /** owner = 만든 사람(삭제 가능), member = 초대 코드로 참여 */
-  role: "owner" | "member";
+  role: LedgerRole;
 }
 
 export interface LedgerMember {
   userId: string;
   name: string;
-  role: "owner" | "member";
+  role: LedgerRole;
 }
 
 export const DEFAULT_SETTINGS: TripSettings = {

@@ -1,5 +1,5 @@
 import { createClient, type Session } from "@supabase/supabase-js";
-import { type Category, type CurrencyMode, type Expense, type LedgerMember, type LedgerSummary, type TripSettings } from "./types";
+import { type Category, type CurrencyMode, type Expense, type LedgerMember, type LedgerRole, type LedgerSummary, type TripSettings } from "./types";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -72,7 +72,7 @@ interface LedgerRow {
   authors: string[] | null;
   invite_code: string;
   created_at: string;
-  ledger_members: { role: "owner" | "member"; user_id: string }[];
+  ledger_members: { role: LedgerRole; user_id: string }[];
 }
 
 export async function listLedgers(userId: string): Promise<LedgerSummary[]> {
@@ -115,8 +115,18 @@ export async function listMembers(ledgerId: string): Promise<LedgerMember[]> {
     .eq("ledger_id", ledgerId)
     .order("joined_at", { ascending: true });
   if (error) throw new Error(`멤버 목록을 불러오지 못했습니다: ${error.message}`);
-  return (data as { user_id: string; role: "owner" | "member"; display_name: string }[])
+  return (data as { user_id: string; role: LedgerRole; display_name: string }[])
     .map((row) => ({ userId: row.user_id, role: row.role, name: row.display_name || "이름 없음" }));
+}
+
+export async function setMemberRole(ledgerId: string, userId: string, role: LedgerRole): Promise<void> {
+  const { error } = await db().rpc("set_member_role", { p_ledger: ledgerId, p_user: userId, p_role: role });
+  if (error) throw new Error(error.message);
+}
+
+export async function removeMember(ledgerId: string, userId: string): Promise<void> {
+  const { error } = await db().rpc("remove_member", { p_ledger: ledgerId, p_user: userId });
+  if (error) throw new Error(error.message);
 }
 
 export async function leaveLedger(ledgerId: string, userId: string): Promise<void> {

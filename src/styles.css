@@ -234,3 +234,21 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .top-logout { display: inline-flex; align-items: center; gap: 5px; height: 36px; padding: 0 11px; border: 1px solid #eceef4; border-radius: 9px; background: #fff; color: #6d7186; font-size: 11px; font-weight: 700; }
 .top-logout:hover { color: #c65361; border-color: #f1d5d9; }
 @media (max-width: 600px) { .top-logout span { display: none; } .top-logout { width: 36px; justify-content: center; padding: 0; } }
+
+/* ===== 멤버 권한 ===== */
+.settings-fields { display: flex; flex-direction: column; gap: 13px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.settings-fields:disabled { opacity: .6; }
+.readonly-note { margin: 0; padding: 9px 11px; border-radius: 8px; background: #fff6ea; color: #9a7442 !important; font-size: 11px !important; }
+.member-roles { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; padding-top: 9px; border-top: 1px solid #eceef8; }
+.member-roles-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 2px; }
+.member-roles-head span { color: #555a70; font-size: 11px; font-weight: 700; }
+.member-roles-head small { color: #9a9eb0; font-size: 10px; }
+.member-role-row { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.member-role-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #3e4256; font-size: 12px; font-weight: 600; }
+.member-role-name em { margin-left: 5px; color: #6c78df; font-size: 10px; font-style: normal; font-weight: 700; }
+.member-role-row select { height: 30px; padding: 0 8px; border: 1px solid #e3e5ee; border-radius: 7px; background: #fff; font-size: 11px; font-weight: 700; }
+.member-role-spacer { width: 32px; flex: none; }
+.role-badge { padding: 4px 8px; border-radius: 6px; font-size: 10px; }
+.role-owner { color: #ba8550; background: #fff5e9; }
+.role-member { color: #4f9a7f; background: #eef8f3; }
+.role-viewer { color: #8a8ea0; background: #f2f3f6; }

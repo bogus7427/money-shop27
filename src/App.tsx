@@ -1,6 +1,6 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { CATEGORIES, Category, CATEGORY_COLORS, CurrencyMode, DEFAULT_SETTINGS, Expense, LedgerMember, LedgerSummary, toKrw, TripSettings } from "./types";
+import { CATEGORIES, Category, CATEGORY_COLORS, CurrencyMode, DEFAULT_SETTINGS, Expense, LedgerMember, LedgerRole, LedgerSummary, ROLE_LABELS, toKrw, TripSettings } from "./types";
 import { exportExcel } from "./excel";
 import {
   compressImage,
@@ -19,10 +19,12 @@ import {
   listMembers,
   loadSettings,
   onAuthChange,
+  removeMember,
   removeReceipt,
   renameAuthor,
   saveSettings,
   scanReceipt,
+  setMemberRole,
   signIn,
   signOut,
   signUp,
@@ -480,8 +482,12 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
     setReceiptPreview(null);
     setKeepExistingReceipt(true);
   };
-  const startNewEntry = () => { resetEntry(); switchPage("receipt"); };
+  const isOwner = ledger.role === "owner";
+  const canWrite = ledger.role !== "viewer";
+  const readOnlyToast = () => setToast("보기 권한이라 기록할 수 없어요. 관리자에게 ‘기록’ 권한을 요청해 주세요.");
+  const startNewEntry = () => { if (!canWrite) return readOnlyToast(); resetEntry(); switchPage("receipt"); };
   const startEdit = (expense: Expense) => {
+    if (!canWrite) return readOnlyToast();
     setEditing(expense);
     setEntry({
       date: expense.date,
@@ -606,6 +612,7 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
   };
 
   const removeExpense = async (expense: Expense) => {
+    if (!canWrite) return readOnlyToast();
     if (!window.confirm(`${expense.merchant} ${money(expense.krwAmount)} 내역을 삭제할까요?\n모든 담당자의 장부에서 삭제됩니다.`)) return;
     try {
       await deleteExpense(expense);
@@ -640,8 +647,28 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
       if ((error as Error)?.name !== "AbortError") setToast(`초대 코드: ${ledger.inviteCode}`);
     }
   };
+  const changeRole = async (member: LedgerMember, role: LedgerRole) => {
+    if (member.userId === userId && role !== "owner" && !window.confirm("내 관리자 권한을 내려놓을까요? 다시 받으려면 다른 관리자가 바꿔 줘야 해요.")) return;
+    try {
+      await setMemberRole(ledger.id, member.userId, role);
+      setMembers((current) => current.map((item) => item.userId === member.userId ? { ...item, role } : item));
+      setToast(`${member.name}님 권한을 ‘${ROLE_LABELS[role]}’(으)로 바꿨어요.`);
+      if (member.userId === userId) { setModal(null); await onLedgersChanged(); }
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "권한을 바꾸지 못했어요.");
+    }
+  };
+  const kickMember = async (member: LedgerMember) => {
+    if (!window.confirm(`${member.name}님을 이 장부에서 내보낼까요?\n다시 들어오려면 초대 코드가 필요해요.`)) return;
+    try {
+      await removeMember(ledger.id, member.userId);
+      setMembers((current) => current.filter((item) => item.userId !== member.userId));
+      setToast(`${member.name}님을 내보냈어요.`);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "내보내지 못했어요.");
+    }
+  };
   const leaveOrDelete = async () => {
-    const isOwner = ledger.role === "owner";
     const message = isOwner
       ? `'${settings.tripName}' 장부를 삭제할까요?\n지출 ${expenses.length}건과 영수증 사진이 모든 멤버에게서 영구히 삭제됩니다.`
       : `'${settings.tripName}' 장부에서 나갈까요?\n다시 들어오려면 초대 코드가 필요해요.`;
@@ -673,6 +700,7 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
   };
   const submitSettings = async (event: FormEvent) => {
     event.preventDefault();
+    if (!isOwner) return setToast("장부 설정은 관리자만 바꿀 수 있어요.");
     const next: TripSettings = {
       tripName: settingsForm.tripName.trim() || settings.tripName,
       currencyCode: settingsForm.currencyCode.trim().toUpperCase() || "USD",
@@ -750,7 +778,7 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
           <Icon name="chevron" size={14} />
         </label>
         <nav className="side-nav" aria-label="주 메뉴">
-          {navItems.map((item) => <button key={item.id} className={`nav-link ${page === item.id ? "active" : ""}`} onClick={() => item.id === "receipt" ? startNewEntry() : switchPage(item.id)}>
+          {navItems.filter((item) => canWrite || item.id !== "receipt").map((item) => <button key={item.id} className={`nav-link ${page === item.id ? "active" : ""}`} onClick={() => item.id === "receipt" ? startNewEntry() : switchPage(item.id)}>
             <Icon name={item.icon} size={19} /><span>{item.label}</span>
           </button>)}
         </nav>
@@ -909,7 +937,7 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
       </div>
 
       <nav className="mobile-nav" aria-label="하단 메뉴">
-        {navItems.map((item) => <button className={page === item.id ? "active" : ""} key={item.id} onClick={() => item.id === "receipt" ? startNewEntry() : switchPage(item.id)}><Icon name={item.icon} size={19} /><span>{item.label}</span></button>)}
+        {navItems.filter((item) => canWrite || item.id !== "receipt").map((item) => <button className={page === item.id ? "active" : ""} key={item.id} onClick={() => item.id === "receipt" ? startNewEntry() : switchPage(item.id)}><Icon name={item.icon} size={19} /><span>{item.label}</span></button>)}
         <button onClick={openSettings}><Icon name="settings" size={19} /><span>설정</span></button>
       </nav>
       {menuOpen && <button className="mobile-scrim" aria-label="메뉴 닫기" onClick={() => setMenuOpen(false)} />}
@@ -921,8 +949,22 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
             <div><span>초대 코드</span><strong>{ledger.inviteCode}</strong></div>
             <button type="button" className="button button-secondary" onClick={() => void copyInvite()}><Icon name="users" size={15} /> 초대하기</button>
             <small>함께 쓸 분께 초대 링크를 보내거나, 가입 후 ‘초대 코드로 참여’에 이 코드를 넣게 해 주세요.</small>
-            {members.length > 0 && <div className="member-chips">{members.map((member) => <span key={member.userId}><Avatar name={member.name} size="sm" />{member.name}{member.role === "owner" && <b>주인</b>}{member.userId === userId && <em>나</em>}</span>)}</div>}
+            {members.length > 0 && <div className="member-roles">
+              <div className="member-roles-head"><span>멤버 {members.length}명</span><small>관리자: 설정·권한 관리 · 기록: 지출 쓰기 · 보기: 읽기만</small></div>
+              {members.map((member) => <div className="member-role-row" key={member.userId}>
+                <Avatar name={member.name} size="sm" />
+                <span className="member-role-name">{member.name}{member.userId === userId && <em>나</em>}</span>
+                {isOwner
+                  ? <><select aria-label={`${member.name} 권한`} value={member.role} onChange={(event) => void changeRole(member, event.target.value as LedgerRole)}>
+                      {(Object.keys(ROLE_LABELS) as LedgerRole[]).map((role) => <option key={role} value={role}>{ROLE_LABELS[role]}</option>)}
+                    </select>
+                    {member.userId !== userId ? <button type="button" className="icon-button subtle" aria-label={`${member.name} 내보내기`} title="내보내기" onClick={() => void kickMember(member)}><Icon name="close" size={14} /></button> : <span className="member-role-spacer" />}</>
+                  : <b className={`role-badge role-${member.role}`}>{ROLE_LABELS[member.role]}</b>}
+              </div>)}
+            </div>}
           </div>
+          {!isOwner && <p className="readonly-note">내 권한: <b>{ROLE_LABELS[ledger.role]}</b> · 장부 설정은 관리자만 바꿀 수 있어요.</p>}
+          <fieldset className="settings-fields" disabled={!isOwner}>
           <p>여기서 바꾼 값은 서버에 저장되어 이 장부의 모든 멤버에게 똑같이 적용돼요. 이미 저장된 지출은 저장 당시 환율을 유지합니다.</p>
           <label className="field"><span>장부 이름</span><input value={settingsForm.tripName} onChange={(event) => setSettingsForm({ ...settingsForm, tripName: event.target.value })} maxLength={40} /></label>
           <div className="form-grid">
@@ -947,7 +989,8 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
               <button type="button" className="small-add" onClick={() => setSettingsForm({ ...settingsForm, authors: [...settingsForm.authors, { key: uid(), original: null, name: nextTeacherName(settingsForm.authors.map((item) => item.name)) }] })}><Icon name="plus" size={14} /> 교사 추가</button>
             </div>
           </div>
-          <button className="button button-primary modal-submit" type="submit">모두에게 적용</button>
+          </fieldset>
+          {isOwner && <button className="button button-primary modal-submit" type="submit">모두에게 적용</button>}
           <button type="button" className="text-button danger-link" onClick={() => void leaveOrDelete()}>{ledger.role === "owner" ? "이 장부 삭제하기" : "이 장부에서 나가기"}</button>
         </form>
       </div></div>}

@@ -21,7 +21,7 @@ create table if not exists public.ledgers (
   updated_at    timestamptz   not null default now()
 );
 
--- 장부 멤버: 만든 사람은 owner, 초대 코드로 들어온 사람은 member
+-- 장부 멤버 권한: owner = 관리자(설정·멤버 관리·삭제), member = 기록(지출 쓰기), viewer = 보기만
 create table if not exists public.ledger_members (
   ledger_id    uuid        not null references public.ledgers(id) on delete cascade,
   user_id      uuid        not null references auth.users(id) on delete cascade,
@@ -31,6 +31,8 @@ create table if not exists public.ledger_members (
   primary key (ledger_id, user_id)
 );
 create index if not exists ledger_members_user_idx on public.ledger_members (user_id);
+alter table public.ledger_members drop constraint if exists ledger_members_role_check;
+alter table public.ledger_members add constraint ledger_members_role_check check (role in ('owner','member','viewer'));
 
 -- 지출 내역: 현지 금액 + 원화 환산 금액 모두 저장
 create table if not exists public.expenses (
@@ -101,6 +103,11 @@ returns boolean language sql stable security definer set search_path = public as
   select exists (select 1 from public.ledger_members where ledger_id = p_ledger and user_id = auth.uid() and role = 'owner');
 $$;
 
+create or replace function public.can_write_ledger(p_ledger uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.ledger_members where ledger_id = p_ledger and user_id = auth.uid() and role in ('owner','member'));
+$$;
+
 alter table public.ledgers        enable row level security;
 alter table public.ledger_members enable row level security;
 alter table public.expenses       enable row level security;
@@ -109,17 +116,23 @@ drop policy if exists "members read ledgers"   on public.ledgers;
 drop policy if exists "members update ledgers" on public.ledgers;
 drop policy if exists "owners delete ledgers"  on public.ledgers;
 create policy "members read ledgers"   on public.ledgers for select to authenticated using (public.is_ledger_member(id));
-create policy "members update ledgers" on public.ledgers for update to authenticated using (public.is_ledger_member(id)) with check (public.is_ledger_member(id));
+create policy "members update ledgers" on public.ledgers for update to authenticated using (public.is_ledger_owner(id)) with check (public.is_ledger_owner(id));
 create policy "owners delete ledgers"  on public.ledgers for delete to authenticated using (public.is_ledger_owner(id));
 
 drop policy if exists "members read members" on public.ledger_members;
 drop policy if exists "members leave"        on public.ledger_members;
 create policy "members read members" on public.ledger_members for select to authenticated using (public.is_ledger_member(ledger_id));
-create policy "members leave"        on public.ledger_members for delete to authenticated using (user_id = auth.uid() and role = 'member');
+create policy "members leave"        on public.ledger_members for delete to authenticated using (user_id = auth.uid() and role <> 'owner');
 
-drop policy if exists "members all expenses" on public.expenses;
-create policy "members all expenses" on public.expenses for all to authenticated
-  using (public.is_ledger_member(ledger_id)) with check (public.is_ledger_member(ledger_id));
+drop policy if exists "members all expenses"    on public.expenses;
+drop policy if exists "members read expenses"   on public.expenses;
+drop policy if exists "writers insert expenses" on public.expenses;
+drop policy if exists "writers update expenses" on public.expenses;
+drop policy if exists "writers delete expenses" on public.expenses;
+create policy "members read expenses"   on public.expenses for select to authenticated using (public.is_ledger_member(ledger_id));
+create policy "writers insert expenses" on public.expenses for insert to authenticated with check (public.can_write_ledger(ledger_id));
+create policy "writers update expenses" on public.expenses for update to authenticated using (public.can_write_ledger(ledger_id)) with check (public.can_write_ledger(ledger_id));
+create policy "writers delete expenses" on public.expenses for delete to authenticated using (public.can_write_ledger(ledger_id));
 
 revoke all on public.ledgers, public.ledger_members from anon, authenticated;
 grant select, delete on public.ledgers to authenticated;
@@ -164,6 +177,35 @@ begin
   return v_id;
 end $$;
 
+-- 관리자가 멤버 권한을 바꿉니다. 관리자가 한 명도 안 남게 되는 변경은 막습니다.
+create or replace function public.set_member_role(p_ledger uuid, p_user uuid, p_role text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_ledger_owner(p_ledger) then raise exception '관리자만 권한을 바꿀 수 있어요.'; end if;
+  if p_role not in ('owner','member','viewer') then raise exception '알 수 없는 권한이에요.'; end if;
+  if p_role <> 'owner' and not exists (
+    select 1 from public.ledger_members where ledger_id = p_ledger and role = 'owner' and user_id <> p_user
+  ) then raise exception '관리자가 최소 한 명은 있어야 해요.'; end if;
+  update public.ledger_members set role = p_role where ledger_id = p_ledger and user_id = p_user;
+  if not found then raise exception '멤버를 찾을 수 없어요.'; end if;
+end $$;
+
+-- 관리자가 멤버를 내보냅니다.
+create or replace function public.remove_member(p_ledger uuid, p_user uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_ledger_owner(p_ledger) then raise exception '관리자만 멤버를 내보낼 수 있어요.'; end if;
+  if not exists (
+    select 1 from public.ledger_members where ledger_id = p_ledger and role = 'owner' and user_id <> p_user
+  ) then raise exception '관리자가 최소 한 명은 있어야 해요.'; end if;
+  delete from public.ledger_members where ledger_id = p_ledger and user_id = p_user;
+end $$;
+
+revoke execute on function public.set_member_role(uuid, uuid, text) from public, anon;
+revoke execute on function public.remove_member(uuid, uuid) from public, anon;
+grant execute on function public.set_member_role(uuid, uuid, text) to authenticated;
+grant execute on function public.remove_member(uuid, uuid) to authenticated;
+
 revoke execute on function public.create_ledger(text, text, numeric, numeric, text[]) from public, anon;
 revoke execute on function public.join_ledger(text) from public, anon;
 grant execute on function public.create_ledger(text, text, numeric, numeric, text[]) to authenticated;
@@ -189,13 +231,13 @@ create policy "receipts public read" on storage.objects
 create policy "receipts member upload" on storage.objects
   for insert to authenticated with check (
     bucket_id = 'receipts'
-    and (storage.foldername(name))[1] in (select ledger_id::text from public.ledger_members where user_id = auth.uid())
+    and (storage.foldername(name))[1] in (select ledger_id::text from public.ledger_members where user_id = auth.uid() and role in ('owner','member'))
   );
 
 create policy "receipts member delete" on storage.objects
   for delete to authenticated using (
     bucket_id = 'receipts'
-    and (storage.foldername(name))[1] in (select ledger_id::text from public.ledger_members where user_id = auth.uid())
+    and (storage.foldername(name))[1] in (select ledger_id::text from public.ledger_members where user_id = auth.uid() and role in ('owner','member'))
   );
 
 -- ---------- 6. 장부 목록과 초대 코드 확인 ----------
