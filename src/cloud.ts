@@ -58,6 +58,35 @@ export async function signOut(): Promise<void> {
   await db().auth.signOut();
 }
 
+export interface Profile {
+  email: string;
+  name: string;
+  phone: string;
+  address: string;
+}
+
+export async function getProfile(): Promise<Profile> {
+  const { data, error } = await db().auth.getUser();
+  if (error || !data.user) throw new Error("내 정보를 불러오지 못했어요. 다시 로그인해 주세요.");
+  const meta = data.user.user_metadata ?? {};
+  return { email: data.user.email ?? "", name: String(meta.name ?? ""), phone: String(meta.phone ?? ""), address: String(meta.address ?? "") };
+}
+
+/** 이름·전화번호·주소를 저장하고, 내가 속한 장부들의 멤버 이름도 함께 바꿉니다. */
+export async function updateProfile(profile: Omit<Profile, "email">): Promise<void> {
+  const { data, error } = await db().auth.updateUser({ data: { name: profile.name, phone: profile.phone, address: profile.address } });
+  if (error) throw new Error(`내 정보를 저장하지 못했어요: ${authMessage(error.message)}`);
+  if (data.user) await db().from("ledger_members").update({ display_name: profile.name.slice(0, 30) }).eq("user_id", data.user.id);
+}
+
+/** 현재 비밀번호를 확인한 뒤 새 비밀번호로 바꿉니다. */
+export async function changePassword(email: string, current: string, next: string): Promise<void> {
+  const check = await db().auth.signInWithPassword({ email, password: current });
+  if (check.error) throw new Error("현재 비밀번호가 맞지 않아요.");
+  const { error } = await db().auth.updateUser({ password: next });
+  if (error) throw new Error(/different from the old/i.test(error.message) ? "지금과 다른 비밀번호를 입력해 주세요." : authMessage(error.message));
+}
+
 export const displayNameOf = (session: Session) =>
   String(session.user.user_metadata?.name ?? "").trim() || session.user.email?.split("@")[0] || "나";
 

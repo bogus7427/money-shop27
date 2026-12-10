@@ -9,7 +9,10 @@ import {
   deleteExpense,
   deleteLedger,
   displayNameOf,
+  changePassword,
   ExpenseInput,
+  getProfile,
+  updateProfile,
   fetchKrwRate,
   getSession,
   joinLedger,
@@ -33,7 +36,7 @@ import {
   uploadReceipt,
 } from "./cloud";
 
-type Page = "home" | "expenses" | "receipt" | "gallery" | "budget";
+type Page = "home" | "expenses" | "receipt" | "gallery" | "budget" | "mypage";
 type IconName =
   | "home" | "list" | "receipt" | "chart" | "users" | "settings" | "plus"
   | "search" | "chevron" | "camera" | "upload" | "arrow" | "calendar"
@@ -783,6 +786,7 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
           </button>)}
         </nav>
         <div className="sidebar-bottom">
+          <button className={`nav-link ${page === "mypage" ? "active" : ""}`} onClick={() => switchPage("mypage")}><Icon name="users" size={19} /><span>마이페이지</span></button>
           <button className="nav-link" onClick={openSettings}><Icon name="settings" size={19} /><span>설정·멤버 초대</span></button>
           <button className="nav-link" onClick={() => void signOut()}><Icon name="logout" size={19} /><span>로그아웃 <small className="nav-user">{userName}</small></span></button>
         </div>
@@ -791,10 +795,11 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
       <div className="main-column">
         <header className="topbar">
           <button className="mobile-menu icon-button" aria-label="메뉴 열기" onClick={() => setMenuOpen(!menuOpen)}><Icon name={menuOpen ? "close" : "menu"} /></button>
-          <div className="breadcrumb"><span>{settings.tripName}</span><Icon name="chevron" size={14} /><strong>{navItems.find((item) => item.id === page)?.label}</strong></div>
+          <div className="breadcrumb"><span>{settings.tripName}</span><Icon name="chevron" size={14} /><strong>{page === "mypage" ? "마이페이지" : navItems.find((item) => item.id === page)?.label}</strong></div>
           <div className="topbar-actions">
             <button className="top-invite rate-chip" onClick={openSettings} title="기준 환율 변경"><Icon name="settings" size={16} /> 기준 환율 <b>{rateLabel}</b></button>
             <button className="icon-button" aria-label="새로고침" title="다른 담당자 입력 불러오기" onClick={() => void refresh()}><Icon name="refresh" size={18} /></button>
+            <button className="top-logout" title="마이페이지" onClick={() => switchPage("mypage")}><Avatar name={userName} size="sm" /><span>{userName}</span></button>
             <button className="top-logout" title={`${userName} 로그아웃`} onClick={() => { if (window.confirm("로그아웃할까요?")) void signOut(); }}><Icon name="logout" size={17} /><span>로그아웃</span></button>
           </div>
         </header>
@@ -905,6 +910,8 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
             </div>
           </section>}
 
+          {page === "mypage" && <MyPage onToast={setToast} />}
+
           {page === "gallery" && <section>
             <div className="page-heading heading-with-controls"><div><span className="eyebrow"><span className="eyebrow-dot" /> RECEIPTS</span><h1>영수증 모음</h1><p>사진이 첨부된 지출 {receiptExpenses.length}건 · 합계 {money(receiptExpenses.reduce((sum, expense) => sum + expense.krwAmount, 0))}{expenses.length > receiptExpenses.length && ` · 사진 없는 지출 ${expenses.length - receiptExpenses.length}건`}</p></div><div className="heading-actions"><button className="button button-primary" onClick={startNewEntry}><Icon name="camera" size={17} /> 영수증 추가</button></div></div>
             {receiptExpenses.length ? Object.entries(receiptExpenses.reduce<Record<string, Expense[]>>((groups, expense) => { (groups[expense.date] ??= []).push(expense); return groups; }, {})).map(([date, items]) => <section className="gallery-day" key={date}>
@@ -1003,6 +1010,70 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
       {toast && <div className="toast"><span><Icon name="check" size={16} /></span>{toast}</div>}
     </div>
   );
+}
+
+function MyPage({ onToast }: { onToast: (message: string) => void }) {
+  const [form, setForm] = useState({ email: "", name: "", phone: "", address: "" });
+  const [passwords, setPasswords] = useState({ current: "", next: "", confirm: "" });
+  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState<"" | "profile" | "password">("");
+  useEffect(() => {
+    getProfile().then((profile) => { setForm(profile); setLoaded(true); }).catch((error) => onToast(error instanceof Error ? error.message : "내 정보를 불러오지 못했어요."));
+  }, [onToast]);
+
+  const saveProfile = async (event: FormEvent) => {
+    event.preventDefault();
+    const name = form.name.trim();
+    if (!name) return onToast("이름을 입력해 주세요.");
+    const phone = form.phone.trim();
+    if (phone && !/^[0-9+\-\s()]{7,20}$/.test(phone)) return onToast("전화번호는 숫자와 - 만 써 주세요. 예: 010-1234-5678");
+    setBusy("profile");
+    try {
+      await updateProfile({ name, phone, address: form.address.trim() });
+      onToast("내 정보를 저장했어요.");
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : "저장하지 못했어요.");
+    } finally {
+      setBusy("");
+    }
+  };
+  const savePassword = async (event: FormEvent) => {
+    event.preventDefault();
+    if (passwords.next.length < 6) return onToast("새 비밀번호는 6자 이상이어야 해요.");
+    if (passwords.next !== passwords.confirm) return onToast("새 비밀번호가 서로 달라요. 다시 확인해 주세요.");
+    setBusy("password");
+    try {
+      await changePassword(form.email, passwords.current, passwords.next);
+      setPasswords({ current: "", next: "", confirm: "" });
+      onToast("비밀번호를 바꿨어요. 다음 로그인부터 새 비밀번호를 쓰세요.");
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : "비밀번호를 바꾸지 못했어요.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  return <section>
+    <div className="page-heading"><span className="eyebrow"><span className="eyebrow-dot" /> MY PAGE</span><h1>마이페이지</h1><p>이름·전화번호·주소와 비밀번호를 바꿀 수 있어요. 이메일(로그인 아이디)은 바꿀 수 없어요.</p></div>
+    <div className="mypage-grid">
+      <form className="panel mypage-card" onSubmit={saveProfile}>
+        <div className="mypage-card-head"><Avatar name={form.name || "?"} size="lg" /><div><strong>{form.name || "이름 없음"}</strong><span>{form.email}</span></div></div>
+        <label className="field"><span>이메일 <small>로그인 아이디 · 변경 불가</small></span><input value={form.email} readOnly disabled /></label>
+        <label className="field"><span>이름 <small>장부에 표시돼요</small></span><input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} maxLength={30} autoComplete="name" disabled={!loaded} required /></label>
+        <label className="field"><span>전화번호</span><input type="tel" inputMode="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="010-1234-5678" maxLength={20} autoComplete="tel" disabled={!loaded} /></label>
+        <label className="field"><span>주소</span><input value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} placeholder="예: 서울시 ○○구 ○○로 12" maxLength={120} autoComplete="street-address" disabled={!loaded} /></label>
+        <button className="button button-primary" type="submit" disabled={!loaded || Boolean(busy)}>{busy === "profile" ? <><span className="spinner small" /> 저장 중…</> : <><Icon name="check" size={17} /> 내 정보 저장</>}</button>
+      </form>
+      <form className="panel mypage-card" onSubmit={savePassword}>
+        <div className="mypage-card-head"><span className="modal-icon"><Icon name="lock" size={18} /></span><div><strong>비밀번호 변경</strong><span>현재 비밀번호를 확인한 뒤 바꿔요</span></div></div>
+        <input className="visually-hidden" type="email" value={form.email} autoComplete="username" readOnly tabIndex={-1} aria-hidden="true" />
+        <label className="field"><span>현재 비밀번호</span><input type="password" value={passwords.current} onChange={(event) => setPasswords({ ...passwords, current: event.target.value })} autoComplete="current-password" required /></label>
+        <label className="field"><span>새 비밀번호 <small>6자 이상</small></span><input type="password" value={passwords.next} onChange={(event) => setPasswords({ ...passwords, next: event.target.value })} autoComplete="new-password" minLength={6} required /></label>
+        <label className="field"><span>새 비밀번호 확인</span><input type="password" value={passwords.confirm} onChange={(event) => setPasswords({ ...passwords, confirm: event.target.value })} autoComplete="new-password" minLength={6} required /></label>
+        <button className="button button-secondary" type="submit" disabled={!loaded || Boolean(busy)}>{busy === "password" ? <><span className="spinner small" /> 바꾸는 중…</> : <><Icon name="lock" size={16} /> 비밀번호 바꾸기</>}</button>
+      </form>
+    </div>
+  </section>;
 }
 
 function EmptyState({ title, detail }: { title: string; detail: string }) {

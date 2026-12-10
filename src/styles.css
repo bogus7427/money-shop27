@@ -252,3 +252,17 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .role-owner { color: #ba8550; background: #fff5e9; }
 .role-member { color: #4f9a7f; background: #eef8f3; }
 .role-viewer { color: #8a8ea0; background: #f2f3f6; }
+
+/* ===== 마이페이지 ===== */
+.mypage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-items: start; }
+.mypage-card { display: flex; flex-direction: column; gap: 13px; padding: 20px; }
+.mypage-card-head { display: flex; align-items: center; gap: 11px; padding-bottom: 13px; border-bottom: 1px solid #f0f1f5; }
+.mypage-card-head > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.mypage-card-head strong { font-size: 14px; }
+.mypage-card-head span:not(.avatar):not(.modal-icon) { color: #9a9eb0; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.mypage-card .field input { height: 40px; font-size: 13px; }
+.mypage-card .field > span { font-size: 11px; }
+.mypage-card .field > span small { font-size: 10px; }
+.mypage-card .field input:disabled { background: #f6f7fa; color: #8c91a5; }
+.mypage-card .button { align-self: flex-end; min-height: 40px; }
+.top-logout .avatar { width: 22px; height: 22px; font-size: 10px; }

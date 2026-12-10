@@ -123,6 +123,8 @@ drop policy if exists "members read members" on public.ledger_members;
 drop policy if exists "members leave"        on public.ledger_members;
 create policy "members read members" on public.ledger_members for select to authenticated using (public.is_ledger_member(ledger_id));
 create policy "members leave"        on public.ledger_members for delete to authenticated using (user_id = auth.uid() and role <> 'owner');
+drop policy if exists "members rename self" on public.ledger_members;
+create policy "members rename self"  on public.ledger_members for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
 
 drop policy if exists "members all expenses"    on public.expenses;
 drop policy if exists "members read expenses"   on public.expenses;
@@ -139,6 +141,8 @@ grant select, delete on public.ledgers to authenticated;
 -- 초대 코드·만든 사람은 바꿀 수 없도록 설정 칸만 수정 허용
 grant update (name, currency_code, exchange_rate, budget_krw, authors, updated_at) on public.ledgers to authenticated;
 grant select, delete on public.ledger_members to authenticated;
+-- 마이페이지에서 내 이름만 바꿀 수 있습니다(권한은 못 바꿈).
+grant update (display_name) on public.ledger_members to authenticated;
 grant select, insert, update, delete on public.expenses to authenticated;
 
 -- ---------- 4. 장부 만들기 / 초대 코드로 참여 (RPC) ----------
