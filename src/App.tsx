@@ -767,6 +767,7 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
           <div className="topbar-actions">
             <button className="top-invite rate-chip" onClick={openSettings} title="기준 환율 변경"><Icon name="settings" size={16} /> 기준 환율 <b>{rateLabel}</b></button>
             <button className="icon-button" aria-label="새로고침" title="다른 담당자 입력 불러오기" onClick={() => void refresh()}><Icon name="refresh" size={18} /></button>
+            <button className="top-logout" title={`${userName} 로그아웃`} onClick={() => { if (window.confirm("로그아웃할까요?")) void signOut(); }}><Icon name="logout" size={17} /><span>로그아웃</span></button>
           </div>
         </header>
 
