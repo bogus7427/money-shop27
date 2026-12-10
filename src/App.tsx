@@ -1,33 +1,46 @@
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CATEGORIES, Category, CATEGORY_COLORS, CurrencyMode, DEFAULT_SETTINGS, Expense, toKrw, TripSettings } from "./types";
+import type { Session } from "@supabase/supabase-js";
+import { CATEGORIES, Category, CATEGORY_COLORS, CurrencyMode, DEFAULT_SETTINGS, Expense, LedgerMember, LedgerSummary, toKrw, TripSettings } from "./types";
 import { exportExcel } from "./excel";
 import {
   compressImage,
   createExpense,
+  createLedger,
   deleteExpense,
+  deleteLedger,
+  displayNameOf,
   ExpenseInput,
   fetchKrwRate,
+  getSession,
+  joinLedger,
+  leaveLedger,
   listExpenses,
+  listLedgers,
+  listMembers,
   loadSettings,
+  onAuthChange,
   removeReceipt,
   renameAuthor,
   saveSettings,
   scanReceipt,
+  signIn,
+  signOut,
+  signUp,
   supabaseConfigured,
   updateExpense,
   uploadReceipt,
 } from "./cloud";
 
-type Page = "home" | "expenses" | "receipt" | "budget";
+type Page = "home" | "expenses" | "receipt" | "gallery" | "budget";
 type IconName =
   | "home" | "list" | "receipt" | "chart" | "users" | "settings" | "plus"
   | "search" | "chevron" | "camera" | "upload" | "arrow" | "calendar"
   | "more" | "close" | "check" | "sparkles" | "wallet" | "trash"
   | "edit" | "download" | "lock" | "logout" | "image" | "shield" | "menu" | "refresh";
 
-const AUTH_KEY = "trip-ledger-auth-v1";
 const AUTHOR_KEY = "trip-ledger-author-v1";
-const PASSCODE = import.meta.env.VITE_APP_PASSCODE ?? "";
+const LEDGER_KEY = "trip-ledger-current-v1";
+const PENDING_JOIN_KEY = "trip-ledger-pending-join-v1";
 
 const CURRENCIES: [string, string][] = [
   ["USD", "미국 달러"], ["THB", "태국 바트"], ["PHP", "필리핀 페소"], ["VND", "베트남 동"], ["JPY", "일본 엔"],
@@ -43,12 +56,6 @@ const shortDate = (date: string) => new Intl.DateTimeFormat("ko-KR", { month: "s
 const todayISO = () => {
   const now = new Date();
   return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-};
-/** 비밀번호 원문 대신 해시만 localStorage에 남깁니다. 비밀번호를 바꾸면 기존 인증이 자동 해제됩니다. */
-const hashPasscode = (value: string) => {
-  let hash = 2166136261;
-  for (const char of `trip-ledger:${value}`) hash = Math.imul(hash ^ char.codePointAt(0)!, 16777619);
-  return (hash >>> 0).toString(36);
 };
 const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 interface AuthorRow { key: string; original: string | null; name: string }
@@ -102,53 +109,252 @@ function Avatar({ name, size = "md" }: { name: string; size?: "sm" | "md" | "lg"
   return <span className={`avatar avatar-${size}`} style={{ backgroundColor: color }}>{name.slice(0, 1) || "?"}</span>;
 }
 
-/* ===================== 1. 공용 비밀번호 잠금 ===================== */
+/* ===================== 1. 회원가입 · 로그인 ===================== */
+// 초대 링크(?join=코드)로 들어오면 로그인·이메일 인증을 거친 뒤에도 참여할 수 있게 기억해 둡니다.
+(() => {
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get("join")?.trim().toUpperCase();
+  if (!code) return;
+  storageSet(PENDING_JOIN_KEY, code);
+  params.delete("join");
+  const rest = params.toString();
+  window.history.replaceState(null, "", `${window.location.pathname}${rest ? `?${rest}` : ""}${window.location.hash}`);
+})();
+
 function App() {
-  const [unlocked, setUnlocked] = useState(() => !PASSCODE || storageGet(AUTH_KEY) === hashPasscode(PASSCODE));
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  useEffect(() => {
+    if (!supabaseConfigured) return;
+    void getSession().then(setSession);
+    return onAuthChange(setSession);
+  }, []);
   if (!supabaseConfigured) return <SetupNotice />;
-  if (!unlocked) return <PasscodeGate onUnlock={() => setUnlocked(true)} />;
-  return <Ledger onLock={() => { storageSet(AUTH_KEY, null); setUnlocked(false); }} />;
+  if (session === undefined) return <div className="auth-page"><div className="auth-card auth-loading">불러오고 있어요…</div></div>;
+  if (!session) return <AuthScreen />;
+  return <Workspace key={session.user.id} userId={session.user.id} userName={displayNameOf(session)} />;
 }
 
 function SetupNotice() {
   return <div className="auth-page"><div className="auth-card"><div className="brand-lockup"><span className="brand-mark">✈</span><span>비전트립 장부</span></div>
-    <div className="auth-hero"><h1>환경변수 설정이<br /><span>필요해요.</span></h1><p><code>VITE_SUPABASE_URL</code>, <code>VITE_SUPABASE_ANON_KEY</code>, <code>VITE_APP_PASSCODE</code>를 .env.local 또는 Vercel 환경변수에 등록한 뒤 다시 빌드해 주세요.</p></div></div></div>;
+    <div className="auth-hero"><h1>환경변수 설정이<br /><span>필요해요.</span></h1><p><code>VITE_SUPABASE_URL</code>, <code>VITE_SUPABASE_ANON_KEY</code>를 .env.local 또는 Vercel 환경변수에 등록한 뒤 다시 빌드해 주세요.</p></div></div></div>;
 }
 
-function PasscodeGate({ onUnlock }: { onUnlock: () => void }) {
-  const [value, setValue] = useState("");
+function AuthScreen() {
+  const [mode, setMode] = useState<"login" | "signup">(storageGet(PENDING_JOIN_KEY) ? "signup" : "login");
+  const [form, setForm] = useState({ name: "", email: "", password: "" });
   const [error, setError] = useState("");
-  const submit = (event: FormEvent) => {
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const invited = Boolean(storageGet(PENDING_JOIN_KEY));
+  const update = (key: keyof typeof form) => (event: ChangeEvent<HTMLInputElement>) => { setForm({ ...form, [key]: event.target.value }); setError(""); };
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (value.trim() === PASSCODE) {
-      storageSet(AUTH_KEY, hashPasscode(PASSCODE));
-      onUnlock();
-    } else {
-      setError("입장 비밀번호가 맞지 않아요.");
-      setValue("");
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (mode === "login") {
+        await signIn(form.email.trim(), form.password);
+      } else {
+        if (!form.name.trim()) throw new Error("이름을 입력해 주세요.");
+        const { needsConfirmation } = await signUp(form.email.trim(), form.password, form.name.trim());
+        if (needsConfirmation) {
+          setNotice(`${form.email.trim()}로 인증 메일을 보냈어요. 메일의 링크를 누르면 가입이 끝나요.`);
+          setMode("login");
+          setForm({ ...form, password: "" });
+        }
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "잠시 후 다시 시도해 주세요.");
+    } finally {
+      setBusy(false);
     }
   };
+  const switchMode = (next: "login" | "signup") => { setMode(next); setError(""); setNotice(""); };
   return (
     <div className="auth-page">
       <div className="auth-scenery"><span className="float-shape shape-one" /><span className="float-shape shape-two" /><span className="float-shape shape-three" /></div>
       <div className="auth-card">
         <div className="brand-lockup"><span className="brand-mark">✈</span><span>비전트립 장부</span></div>
         <div className="auth-hero">
-          <span className="eyebrow"><Icon name="lock" size={15} /> 담당자 전용</span>
-          <h1>함께 쓰는<br /><span>비전트립 공동 장부</span></h1>
-          <p>공유받은 입장 비밀번호를 입력해 주세요.<br />이 기기에서는 한 번만 입력하면 됩니다.</p>
+          <span className="eyebrow"><Icon name="users" size={15} /> {invited ? "장부에 초대받았어요" : "함께 쓰는 공동 장부"}</span>
+          <h1>{mode === "login" ? <>다시 만나서<br /><span>반가워요</span></> : <>가입하고<br /><span>장부를 만들어 보세요</span></>}</h1>
+          <p>{invited ? "로그인하거나 가입하면 초대받은 장부에 바로 들어가요." : "장부를 새로 만들거나, 받은 초대 코드로 함께 기록할 수 있어요."}</p>
+        </div>
+        <div className="segmented" role="tablist">
+          <button type="button" role="tab" aria-selected={mode === "login"} className={mode === "login" ? "active" : ""} onClick={() => switchMode("login")}>로그인</button>
+          <button type="button" role="tab" aria-selected={mode === "signup"} className={mode === "signup" ? "active" : ""} onClick={() => switchMode("signup")}>회원가입</button>
         </div>
         <form className="auth-form" onSubmit={submit}>
-          <label className="field"><span>입장 비밀번호</span><input type="password" inputMode="text" autoComplete="current-password" value={value} onChange={(event) => { setValue(event.target.value); setError(""); }} autoFocus required /></label>
+          {mode === "signup" && <label className="field"><span>이름 <small>장부에 표시돼요</small></span><input value={form.name} onChange={update("name")} autoComplete="name" maxLength={30} placeholder="예: 김집사" required /></label>}
+          <label className="field"><span>이메일</span><input type="email" value={form.email} onChange={update("email")} autoComplete="email" required /></label>
+          <label className="field"><span>비밀번호{mode === "signup" && <small> 6자 이상</small>}</span><input type="password" value={form.password} onChange={update("password")} autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={6} required /></label>
+          {notice && <p className="auth-notice" role="status">{notice}</p>}
           {error && <p className="auth-error" role="alert">{error}</p>}
-          <button className="button button-primary auth-start" type="submit">입장하기 <Icon name="arrow" size={18} /></button>
+          <button className="button button-primary auth-start" type="submit" disabled={busy}>{busy ? <><span className="spinner small" /> 잠시만요…</> : <>{mode === "login" ? "로그인" : "가입하기"} <Icon name="arrow" size={18} /></>}</button>
         </form>
       </div>
     </div>
   );
 }
 
-/* ===================== 2. 장부 본 화면 ===================== */
+/* ===================== 2. 내 장부 목록 · 새 장부 만들기 · 참여 ===================== */
+function Workspace({ userId, userName }: { userId: string; userName: string }) {
+  const [ledgers, setLedgers] = useState<LedgerSummary[] | null>(null);
+  const [currentId, setCurrentId] = useState<string | null>(() => storageGet(LEDGER_KEY));
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [joinNotice, setJoinNotice] = useState("");
+
+  const selectLedger = useCallback((id: string | null) => {
+    setCurrentId(id);
+    storageSet(LEDGER_KEY, id);
+  }, []);
+  const reload = useCallback(async (selectId?: string | null) => {
+    try {
+      const list = await listLedgers(userId);
+      setLedgers(list);
+      setLoadError("");
+      if (selectId !== undefined) selectLedger(selectId);
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "장부 목록을 불러오지 못했어요.");
+    }
+  }, [userId, selectLedger]);
+
+  useEffect(() => {
+    const pending = storageGet(PENDING_JOIN_KEY);
+    if (!pending) { void reload(); return; }
+    storageSet(PENDING_JOIN_KEY, null);
+    void joinLedger(pending)
+      .then((id) => reload(id))
+      .catch((error) => { setJoinNotice(error instanceof Error ? error.message : "초대 코드로 참여하지 못했어요."); void reload(); });
+  }, [reload]);
+
+  if (!ledgers) return <div className="auth-page"><div className="auth-card auth-loading">{loadError
+    ? <><p>{loadError}</p><button className="button button-secondary" onClick={() => void reload()}>다시 시도</button> <button className="button button-secondary" onClick={() => void signOut()}>로그아웃</button></>
+    : "내 장부를 불러오고 있어요…"}</div></div>;
+
+  const current = ledgers.find((ledger) => ledger.id === currentId) ?? ledgers[0];
+  if (!current || setupOpen) {
+    return <LedgerSetup
+      userName={userName}
+      notice={joinNotice}
+      onDone={async (id) => { await reload(id); setSetupOpen(false); setJoinNotice(""); }}
+      onCancel={current ? () => setSetupOpen(false) : undefined}
+    />;
+  }
+  return <Ledger
+    key={current.id}
+    ledger={current}
+    ledgers={ledgers}
+    userId={userId}
+    userName={userName}
+    onSwitch={selectLedger}
+    onAddLedger={() => setSetupOpen(true)}
+    onLedgersChanged={reload}
+  />;
+}
+
+function LedgerSetup({ userName, notice, onDone, onCancel }: {
+  userName: string;
+  notice: string;
+  onDone: (ledgerId: string) => Promise<void>;
+  onCancel?: () => void;
+}) {
+  const [mode, setMode] = useState<"create" | "join">("create");
+  const [form, setForm] = useState({ name: "", currencyCode: "USD", exchangeRate: "", budgetKrw: "" });
+  const [code, setCode] = useState("");
+  const [rateStatus, setRateStatus] = useState("");
+  const [error, setError] = useState(notice);
+  const [busy, setBusy] = useState(false);
+  const rateRequest = useRef(0);
+
+  const loadRate = async (currency: string) => {
+    const request = ++rateRequest.current;
+    setRateStatus("오늘 환율을 불러오는 중…");
+    try {
+      const { rate } = await fetchKrwRate(currency);
+      if (request !== rateRequest.current) return;
+      setForm((current) => current.currencyCode === currency ? { ...current, exchangeRate: String(rate) } : current);
+      setRateStatus(`✓ 오늘 시장 환율을 넣었어요. 나중에 설정에서 고칠 수 있어요.`);
+    } catch (failure) {
+      if (request === rateRequest.current) setRateStatus(failure instanceof Error ? failure.message : "환율을 불러오지 못했어요.");
+    }
+  };
+  useEffect(() => { void loadRate("USD"); }, []);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setError("");
+    setBusy(true);
+    try {
+      let id: string;
+      if (mode === "create") {
+        const exchangeRate = Number(form.exchangeRate);
+        if (!form.name.trim()) throw new Error("장부 이름을 입력해 주세요.");
+        if (!/^[A-Z]{3}$/.test(form.currencyCode)) throw new Error("현지 화폐는 영문 3자리 코드예요. 예: THB, PHP");
+        if (!(exchangeRate > 0)) throw new Error("기준 환율을 입력해 주세요.");
+        id = await createLedger({
+          tripName: form.name.trim(),
+          currencyCode: form.currencyCode,
+          exchangeRate,
+          budgetKrw: Math.max(0, Number(form.budgetKrw) || 0),
+          authors: [userName],
+        });
+      } else {
+        if (!code.trim()) throw new Error("초대 코드를 입력해 주세요.");
+        id = await joinLedger(code);
+      }
+      await onDone(id);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "잠시 후 다시 시도해 주세요.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="auth-page">
+      <div className="auth-scenery"><span className="float-shape shape-one" /><span className="float-shape shape-two" /><span className="float-shape shape-three" /></div>
+      <div className="auth-card">
+        <div className="brand-lockup"><span className="brand-mark">✈</span><span>비전트립 장부</span></div>
+        <div className="auth-hero">
+          <span className="eyebrow"><Icon name="sparkles" size={15} /> {userName}님, 환영해요</span>
+          <h1>{mode === "create" ? <>새 장부를<br /><span>만들어 볼까요?</span></> : <>초대받은 장부에<br /><span>참여하기</span></>}</h1>
+          <p>{mode === "create" ? "장부를 만든 뒤 초대 코드를 함께 쓸 분들께 보내 주세요." : "장부를 만든 분께 받은 8자리 초대 코드를 입력해 주세요."}</p>
+        </div>
+        <div className="segmented" role="tablist">
+          <button type="button" role="tab" aria-selected={mode === "create"} className={mode === "create" ? "active" : ""} onClick={() => { setMode("create"); setError(""); }}>새 장부 만들기</button>
+          <button type="button" role="tab" aria-selected={mode === "join"} className={mode === "join" ? "active" : ""} onClick={() => { setMode("join"); setError(""); }}>초대 코드로 참여</button>
+        </div>
+        <form className="auth-form" onSubmit={submit}>
+          {mode === "create" ? <>
+            <label className="field"><span>장부 이름</span><input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="예: 2027 필리핀 비전트립" maxLength={40} autoFocus required /></label>
+            <div className="form-grid">
+              <label className="field"><span>현지 화폐</span><input list="setup-currency-list" value={form.currencyCode} onChange={(event) => {
+                const currencyCode = event.target.value.toUpperCase();
+                setForm({ ...form, currencyCode });
+                if (/^[A-Z]{3}$/.test(currencyCode)) void loadRate(currencyCode);
+              }} placeholder="THB, PHP…" maxLength={3} autoCapitalize="characters" required />
+                <datalist id="setup-currency-list">{CURRENCIES.map(([currency, name]) => <option key={currency} value={currency}>{name}</option>)}</datalist></label>
+              <label className="field"><span>기준 환율 <small>1 {form.currencyCode || "현지화폐"} = ?원</small></span><input type="number" inputMode="decimal" min="0" step="0.0001" value={form.exchangeRate} onChange={(event) => setForm({ ...form, exchangeRate: event.target.value })} required /></label>
+            </div>
+            {rateStatus && <p className="auth-hint">{rateStatus}</p>}
+            <label className="field"><span>전체 예산 (원화) <small>선택</small></span><input type="number" inputMode="numeric" min="0" value={form.budgetKrw} onChange={(event) => setForm({ ...form, budgetKrw: event.target.value })} placeholder="예: 5000000" /></label>
+          </> : <label className="field"><span>초대 코드</span><input className="invite-input" value={code} onChange={(event) => { setCode(event.target.value.toUpperCase()); setError(""); }} placeholder="예: 3FA9C21B" maxLength={8} autoCapitalize="characters" autoComplete="off" autoFocus required /></label>}
+          {error && <p className="auth-error" role="alert">{error}</p>}
+          <button className="button button-primary auth-start" type="submit" disabled={busy}>{busy ? <><span className="spinner small" /> 잠시만요…</> : <>{mode === "create" ? "장부 만들기" : "참여하기"} <Icon name="arrow" size={18} /></>}</button>
+        </form>
+        <div className="auth-bottom">
+          {onCancel ? <button type="button" onClick={onCancel}>← 내 장부로 돌아가기</button> : <span>다른 계정으로 들어가려면</span>}
+          <button type="button" onClick={() => void signOut()}>로그아웃</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ===================== 3. 장부 본 화면 ===================== */
 interface EntryForm {
   date: string;
   merchant: string;
@@ -160,7 +366,7 @@ interface EntryForm {
   author: string;
 }
 
-const emptyEntry = (settings: TripSettings): EntryForm => ({
+const emptyEntry = (settings: TripSettings, userName: string): EntryForm => ({
   date: todayISO(),
   merchant: "",
   category: "식비",
@@ -168,10 +374,18 @@ const emptyEntry = (settings: TripSettings): EntryForm => ({
   amount: "",
   rate: String(settings.exchangeRate),
   memo: "",
-  author: storageGet(AUTHOR_KEY) ?? "",
+  author: storageGet(AUTHOR_KEY) ?? userName,
 });
 
-function Ledger({ onLock }: { onLock: () => void }) {
+function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLedgersChanged }: {
+  ledger: LedgerSummary;
+  ledgers: LedgerSummary[];
+  userId: string;
+  userName: string;
+  onSwitch: (ledgerId: string) => void;
+  onAddLedger: () => void;
+  onLedgersChanged: (selectId?: string | null) => Promise<void>;
+}) {
   const [settings, setSettings] = useState<TripSettings>(DEFAULT_SETTINGS);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
@@ -184,13 +398,14 @@ function Ledger({ onLock }: { onLock: () => void }) {
   const [toast, setToast] = useState("");
   const [modal, setModal] = useState<"settings" | null>(null);
   const [viewerUrl, setViewerUrl] = useState<string | null>(null);
-  const [entry, setEntry] = useState<EntryForm>(() => emptyEntry(DEFAULT_SETTINGS));
+  const [entry, setEntry] = useState<EntryForm>(() => emptyEntry(DEFAULT_SETTINGS, userName));
   const [editing, setEditing] = useState<Expense | null>(null);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
   const [keepExistingReceipt, setKeepExistingReceipt] = useState(true);
   const [saving, setSaving] = useState<"" | "압축 중" | "업로드 중" | "저장 중">("");
   const [settingsForm, setSettingsForm] = useState({ tripName: "", currencyCode: "", exchangeRate: "", budgetKrw: "", authors: [] as AuthorRow[] });
+  const [members, setMembers] = useState<LedgerMember[]>([]);
   const [scanning, setScanning] = useState(false);
   const scanRequestRef = useRef(0);
   const [rateStatus, setRateStatus] = useState("");
@@ -201,7 +416,7 @@ function Ledger({ onLock }: { onLock: () => void }) {
   const refresh = useCallback(async (silent = false) => {
     if (!silent) setSyncStatus("불러오는 중");
     try {
-      const [nextSettings, nextExpenses] = await Promise.all([loadSettings(), listExpenses()]);
+      const [nextSettings, nextExpenses] = await Promise.all([loadSettings(ledger.id), listExpenses(ledger.id)]);
       setSettings(nextSettings);
       setExpenses(nextExpenses);
       setSyncStatus(`동기화됨 · ${new Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit" }).format(new Date())}`);
@@ -213,7 +428,7 @@ function Ledger({ onLock }: { onLock: () => void }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [ledger.id]);
 
   useEffect(() => {
     void refresh().then((loaded) => { if (loaded) setEntry((current) => ({ ...current, rate: String(loaded.exchangeRate) })); });
@@ -249,6 +464,7 @@ function Ledger({ onLock }: { onLock: () => void }) {
     count: expenses.filter((expense) => expense.author === author).length,
   })).filter((item) => item.count > 0).sort((a, b) => b.amount - a.amount);
 
+  const receiptExpenses = expenses.filter((expense) => expense.receiptUrl);
   const entryAmount = Number(entry.amount) || 0;
   const entryRate = Number(entry.rate) || 0;
   const entryKrw = entry.currency === "LOCAL" ? toKrw(entryAmount, entryRate) : Math.round(entryAmount);
@@ -259,7 +475,7 @@ function Ledger({ onLock }: { onLock: () => void }) {
     scanRequestRef.current += 1;
     setScanning(false);
     setEditing(null);
-    setEntry(emptyEntry(settings));
+    setEntry(emptyEntry(settings, userName));
     setReceiptFile(null);
     setReceiptPreview(null);
     setKeepExistingReceipt(true);
@@ -352,7 +568,7 @@ function Ledger({ onLock }: { onLock: () => void }) {
         setSaving("압축 중");
         const blob = await compressImage(receiptFile, 1000, 0.75);
         setSaving("업로드 중");
-        uploaded = await uploadReceipt(blob);
+        uploaded = await uploadReceipt(ledger.id, blob);
       }
       setSaving("저장 중");
       const keepOld = editing && keepExistingReceipt && !uploaded;
@@ -374,7 +590,7 @@ function Ledger({ onLock }: { onLock: () => void }) {
         if (editing.receiptPath && editing.receiptPath !== saved.receiptPath) void removeReceipt(editing.receiptPath);
         setExpenses((current) => current.map((item) => item.id === saved.id ? saved : item));
       } else {
-        const saved = await createExpense(input);
+        const saved = await createExpense(ledger.id, input);
         setExpenses((current) => [saved, ...current].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)));
       }
       storageSet(AUTHOR_KEY, author);
@@ -412,6 +628,32 @@ function Ledger({ onLock }: { onLock: () => void }) {
     setRateStatus("");
     setModal("settings");
     setMenuOpen(false);
+    void listMembers(ledger.id).then(setMembers).catch(() => setMembers([]));
+  };
+  const inviteLink = `${window.location.origin}/?join=${ledger.inviteCode}`;
+  const copyInvite = async () => {
+    const text = `'${settings.tripName}' 장부에 초대합니다.\n아래 링크로 가입·로그인하면 바로 참여돼요.\n${inviteLink}\n(초대 코드: ${ledger.inviteCode})`;
+    try {
+      if (navigator.share) await navigator.share({ title: settings.tripName, text });
+      else { await navigator.clipboard.writeText(text); setToast("초대 메시지를 복사했어요. 카톡 등에 붙여넣어 보내 주세요."); }
+    } catch (error) {
+      if ((error as Error)?.name !== "AbortError") setToast(`초대 코드: ${ledger.inviteCode}`);
+    }
+  };
+  const leaveOrDelete = async () => {
+    const isOwner = ledger.role === "owner";
+    const message = isOwner
+      ? `'${settings.tripName}' 장부를 삭제할까요?\n지출 ${expenses.length}건과 영수증 사진이 모든 멤버에게서 영구히 삭제됩니다.`
+      : `'${settings.tripName}' 장부에서 나갈까요?\n다시 들어오려면 초대 코드가 필요해요.`;
+    if (!window.confirm(message)) return;
+    try {
+      if (isOwner) await deleteLedger(ledger.id);
+      else await leaveLedger(ledger.id, userId);
+      setModal(null);
+      await onLedgersChanged(null);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "처리하지 못했어요.");
+    }
   };
   /** 통화 코드를 넣으면 오늘 환율(1 현지화폐 = ?원)을 자동으로 채웁니다. */
   const loadLiveRate = async (code: string) => {
@@ -432,7 +674,7 @@ function Ledger({ onLock }: { onLock: () => void }) {
   const submitSettings = async (event: FormEvent) => {
     event.preventDefault();
     const next: TripSettings = {
-      tripName: settingsForm.tripName.trim() || DEFAULT_SETTINGS.tripName,
+      tripName: settingsForm.tripName.trim() || settings.tripName,
       currencyCode: settingsForm.currencyCode.trim().toUpperCase() || "USD",
       exchangeRate: Number(settingsForm.exchangeRate),
       budgetKrw: Math.max(0, Number(settingsForm.budgetKrw) || 0),
@@ -445,8 +687,8 @@ function Ledger({ onLock }: { onLock: () => void }) {
       .filter((row) => row.original && row.name.trim() && row.name.trim() !== row.original)
       .map((row) => ({ from: row.original!, to: row.name.trim() }));
     try {
-      await saveSettings(next);
-      for (const { from, to } of renames) await renameAuthor(from, to);
+      await saveSettings(ledger.id, next);
+      for (const { from, to } of renames) await renameAuthor(ledger.id, from, to);
       if (renames.length) {
         setExpenses((current) => current.map((item) => {
           const hit = renames.find((rename) => rename.from === item.author);
@@ -461,6 +703,7 @@ function Ledger({ onLock }: { onLock: () => void }) {
         if (hit) storageSet(AUTHOR_KEY, hit.to);
       }
       setSettings(next);
+      if (next.tripName !== settings.tripName) void onLedgersChanged();
       if (!editing) setEntry((current) => ({ ...current, rate: String(next.exchangeRate) }));
       setModal(null);
       setToast("설정을 저장했어요. 모든 담당자에게 적용됩니다.");
@@ -486,6 +729,7 @@ function Ledger({ onLock }: { onLock: () => void }) {
     { id: "home", label: "대시보드", icon: "home" },
     { id: "expenses", label: "지출 내역", icon: "list" },
     { id: "receipt", label: "지출 기록", icon: "receipt" },
+    { id: "gallery", label: "영수증 모음", icon: "image" },
     { id: "budget", label: "예산·리포트", icon: "chart" },
   ];
   const listProps = { currencyCode: settings.currencyCode, onEdit: startEdit, onDelete: removeExpense, onViewReceipt: setViewerUrl };
@@ -498,15 +742,21 @@ function Ledger({ onLock }: { onLock: () => void }) {
       <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
         <button className="brand-lockup brand-button" onClick={() => switchPage("home")}><span className="brand-mark">✈</span><span>비전트립<small>공동 장부</small></span></button>
         <div className="sidebar-ledger-label">현재 장부</div>
-        <div className="ledger-select-wrap"><span className="ledger-symbol group"><Icon name="users" size={17} /></span><strong className="ledger-name">{settings.tripName}</strong></div>
+        <label className="ledger-select-wrap"><span className="ledger-symbol group"><Icon name="users" size={17} /></span>
+          <select aria-label="장부 바꾸기" value={ledger.id} onChange={(event) => { if (event.target.value === "__new__") onAddLedger(); else onSwitch(event.target.value); setMenuOpen(false); }}>
+            {ledgers.map((item) => <option key={item.id} value={item.id}>{item.id === ledger.id ? settings.tripName : item.name}</option>)}
+            <option value="__new__">＋ 새 장부 만들기 · 참여</option>
+          </select>
+          <Icon name="chevron" size={14} />
+        </label>
         <nav className="side-nav" aria-label="주 메뉴">
           {navItems.map((item) => <button key={item.id} className={`nav-link ${page === item.id ? "active" : ""}`} onClick={() => item.id === "receipt" ? startNewEntry() : switchPage(item.id)}>
             <Icon name={item.icon} size={19} /><span>{item.label}</span>
           </button>)}
         </nav>
         <div className="sidebar-bottom">
-          <button className="nav-link" onClick={openSettings}><Icon name="settings" size={19} /><span>환율·예산 설정</span></button>
-          <button className="nav-link" onClick={onLock}><Icon name="logout" size={19} /><span>이 기기 잠그기</span></button>
+          <button className="nav-link" onClick={openSettings}><Icon name="settings" size={19} /><span>설정·멤버 초대</span></button>
+          <button className="nav-link" onClick={() => void signOut()}><Icon name="logout" size={19} /><span>로그아웃 <small className="nav-user">{userName}</small></span></button>
         </div>
       </aside>
 
@@ -626,6 +876,17 @@ function Ledger({ onLock }: { onLock: () => void }) {
             </div>
           </section>}
 
+          {page === "gallery" && <section>
+            <div className="page-heading heading-with-controls"><div><span className="eyebrow"><span className="eyebrow-dot" /> RECEIPTS</span><h1>영수증 모음</h1><p>사진이 첨부된 지출 {receiptExpenses.length}건 · 합계 {money(receiptExpenses.reduce((sum, expense) => sum + expense.krwAmount, 0))}{expenses.length > receiptExpenses.length && ` · 사진 없는 지출 ${expenses.length - receiptExpenses.length}건`}</p></div><div className="heading-actions"><button className="button button-primary" onClick={startNewEntry}><Icon name="camera" size={17} /> 영수증 추가</button></div></div>
+            {receiptExpenses.length ? Object.entries(receiptExpenses.reduce<Record<string, Expense[]>>((groups, expense) => { (groups[expense.date] ??= []).push(expense); return groups; }, {})).map(([date, items]) => <section className="gallery-day" key={date}>
+              <div className="expense-date-heading"><span>{dateLabel(date)}</span><small>{items.length}장 · {money(items.reduce((sum, item) => sum + item.krwAmount, 0))}</small></div>
+              <div className="receipt-gallery">{items.map((expense) => <figure className="gallery-card" key={expense.id}>
+                <button className="gallery-image" onClick={() => setViewerUrl(expense.receiptUrl)} aria-label={`${expense.merchant} 영수증 크게 보기`}><img src={expense.receiptUrl!} alt="" loading="lazy" /></button>
+                <figcaption><strong>{expense.merchant}</strong><span>{money(expense.krwAmount)}{expense.currency === "LOCAL" && expense.localAmount !== null && <small> · {localMoney(expense.localAmount, settings.currencyCode)}</small>}</span><span className="gallery-meta">{expense.category} · {expense.author}<button onClick={() => startEdit(expense)} aria-label={`${expense.merchant} 수정`}><Icon name="edit" size={13} /></button></span></figcaption>
+              </figure>)}</div>
+            </section>) : <div className="panel no-expenses"><EmptyState title="모아 둔 영수증이 없어요" detail="지출을 기록할 때 영수증 사진을 찍으면 여기에 모여요." /></div>}
+          </section>}
+
           {page === "budget" && <section>
             <div className="page-heading heading-with-controls"><div><span className="eyebrow"><span className="eyebrow-dot" /> BUDGET</span><h1>예산과 지출 리포트</h1><p>전체 예산 대비 사용 현황 (원화 기준)</p></div><button className="button button-secondary" onClick={openSettings}><Icon name="settings" size={17} /> 환율·예산 설정</button></div>
             <div className="budget-summary-grid">
@@ -643,7 +904,7 @@ function Ledger({ onLock }: { onLock: () => void }) {
             </div>
           </section>}
         </main>
-        <footer className="app-footer"><span>{settings.tripName} · 공동 장부</span><span><i /> {syncStatus} <button onClick={() => void refresh()}>새로고침</button> <button onClick={onLock}>잠그기</button></span></footer>
+        <footer className="app-footer"><span>{settings.tripName} · 공동 장부</span><span><i /> {syncStatus} <button onClick={() => void refresh()}>새로고침</button> <button onClick={() => void signOut()}>로그아웃</button></span></footer>
       </div>
 
       <nav className="mobile-nav" aria-label="하단 메뉴">
@@ -653,9 +914,15 @@ function Ledger({ onLock }: { onLock: () => void }) {
       {menuOpen && <button className="mobile-scrim" aria-label="메뉴 닫기" onClick={() => setMenuOpen(false)} />}
 
       {modal === "settings" && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(null); }}><div className="modal-card" role="dialog" aria-modal="true">
-        <div className="modal-heading"><div><span className="modal-icon"><Icon name="settings" size={18} /></span><h2>환율·예산 설정</h2></div><button className="icon-button" aria-label="닫기" onClick={() => setModal(null)}><Icon name="close" /></button></div>
+        <div className="modal-heading"><div><span className="modal-icon"><Icon name="settings" size={18} /></span><h2>장부 설정</h2></div><button className="icon-button" aria-label="닫기" onClick={() => setModal(null)}><Icon name="close" /></button></div>
         <form className="modal-form" onSubmit={submitSettings}>
-          <p>여기서 바꾼 값은 서버에 저장되어 모든 담당자에게 똑같이 적용돼요. 이미 저장된 지출은 저장 당시 환율을 유지합니다.</p>
+          <div className="invite-box">
+            <div><span>초대 코드</span><strong>{ledger.inviteCode}</strong></div>
+            <button type="button" className="button button-secondary" onClick={() => void copyInvite()}><Icon name="users" size={15} /> 초대하기</button>
+            <small>함께 쓸 분께 초대 링크를 보내거나, 가입 후 ‘초대 코드로 참여’에 이 코드를 넣게 해 주세요.</small>
+            {members.length > 0 && <div className="member-chips">{members.map((member) => <span key={member.userId}><Avatar name={member.name} size="sm" />{member.name}{member.role === "owner" && <b>주인</b>}{member.userId === userId && <em>나</em>}</span>)}</div>}
+          </div>
+          <p>여기서 바꾼 값은 서버에 저장되어 이 장부의 모든 멤버에게 똑같이 적용돼요. 이미 저장된 지출은 저장 당시 환율을 유지합니다.</p>
           <label className="field"><span>장부 이름</span><input value={settingsForm.tripName} onChange={(event) => setSettingsForm({ ...settingsForm, tripName: event.target.value })} maxLength={40} /></label>
           <div className="form-grid">
             <label className="field"><span>현지 화폐</span><input list="currency-list" value={settingsForm.currencyCode} onChange={(event) => {
@@ -680,6 +947,7 @@ function Ledger({ onLock }: { onLock: () => void }) {
             </div>
           </div>
           <button className="button button-primary modal-submit" type="submit">모두에게 적용</button>
+          <button type="button" className="text-button danger-link" onClick={() => void leaveOrDelete()}>{ledger.role === "owner" ? "이 장부 삭제하기" : "이 장부에서 나가기"}</button>
         </form>
       </div></div>}
 

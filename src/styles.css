@@ -195,3 +195,39 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .author-edit-row input { flex: 1; min-width: 0; }
 .rename-hint { flex: none; color: #c4873a; font-size: 10px; }
 .author-editor .small-add { align-self: flex-start; margin-top: 2px; }
+
+/* ===== 회원가입 · 여러 장부 ===== */
+.auth-card > .segmented { margin-top: -6px; }
+.auth-notice { margin: 0; padding: 10px 12px; border-radius: 9px; background: #eef8f3; color: #3f8a6f; font-size: 11px; line-height: 1.6; }
+.auth-hint { margin: -4px 0 0; color: #7d8197; font-size: 10px; line-height: 1.5; }
+.auth-loading p { margin: 0 0 14px; color: #c65361; font-size: 12px; }
+.invite-input { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 16px !important; letter-spacing: 3px; text-align: center; }
+.ledger-select-wrap { cursor: pointer; }
+.ledger-select-wrap select { flex: 1; min-width: 0; color: var(--ink); text-overflow: ellipsis; cursor: pointer; }
+.ledger-select-wrap > svg { flex: none; transform: rotate(90deg); color: #a1a4b3; pointer-events: none; }
+.nav-user { display: block; margin-top: 2px; color: #a1a4b4; font-size: 10px; font-weight: 500; }
+.invite-box { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 12px; padding: 13px 14px; border: 1px solid #e7e9f7; border-radius: 11px; background: #f8f8ff; }
+.invite-box > div:first-child { display: flex; flex-direction: column; gap: 3px; }
+.invite-box > div:first-child span { color: #8286a1; font-size: 10px; font-weight: 700; }
+.invite-box strong { color: #4e5ed0; font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 19px; letter-spacing: 3px; }
+.invite-box .button { padding: 8px 12px; font-size: 11px; }
+.invite-box > small { grid-column: 1 / -1; color: #8f93a8; font-size: 10px; line-height: 1.5; }
+.member-chips { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; padding-top: 8px; border-top: 1px solid #eceef8; }
+.member-chips > span { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px 3px 3px; border: 1px solid #e6e8f3; border-radius: 999px; background: #fff; color: #555a70; font-size: 11px; font-weight: 600; }
+.member-chips b { color: #c4873a; font-size: 9px; }
+.member-chips em { color: #6c78df; font-size: 9px; font-style: normal; font-weight: 700; }
+.danger-link { align-self: center; border: 0; background: none; color: #c65361; font-size: 11px; }
+
+/* ===== 영수증 모음 ===== */
+.gallery-day { margin-bottom: 22px; }
+.receipt-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin-top: 10px; }
+.gallery-card { margin: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: #fff; box-shadow: var(--shadow); }
+.gallery-image { display: block; width: 100%; aspect-ratio: 3 / 4; padding: 0; border: 0; background: #f3f4f8; cursor: zoom-in; }
+.gallery-image img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.gallery-card figcaption { display: flex; flex-direction: column; gap: 3px; padding: 9px 10px 10px; font-size: 11px; }
+.gallery-card figcaption strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.gallery-card figcaption > span { color: #4c58c9; font-weight: 700; }
+.gallery-card figcaption small { color: #8f93a8; font-weight: 500; }
+.gallery-meta { display: flex; align-items: center; justify-content: space-between; color: #9a9eb0 !important; font-weight: 500 !important; font-size: 10px; }
+.gallery-meta button { padding: 3px; border: 0; background: none; color: #9a9eb0; }
+@media (max-width: 600px) { .receipt-gallery { grid-template-columns: repeat(2, 1fr); gap: 9px; } }

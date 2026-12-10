@@ -1,5 +1,5 @@
-import { createClient } from "@supabase/supabase-js";
-import { DEFAULT_SETTINGS, type Category, type CurrencyMode, type Expense, type TripSettings } from "./types";
+import { createClient, type Session } from "@supabase/supabase-js";
+import { type Category, type CurrencyMode, type Expense, type LedgerMember, type LedgerSummary, type TripSettings } from "./types";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -13,39 +13,156 @@ function db() {
   return supabase;
 }
 
-/* ---------- 설정 (환율·예산·작성자) : trip_settings 단일 행(id=1) ---------- */
+/* ---------- 회원가입 · 로그인 (Supabase Auth, 이메일 + 비밀번호) ---------- */
 
-interface SettingsRow {
-  trip_name: string;
+const AUTH_ERRORS: [RegExp, string][] = [
+  [/invalid login credentials/i, "이메일 또는 비밀번호가 맞지 않아요."],
+  [/email not confirmed/i, "이메일 인증을 먼저 완료해 주세요. 메일함(스팸함 포함)을 확인해 주세요."],
+  [/already registered|already been registered/i, "이미 가입된 이메일이에요. 로그인해 주세요."],
+  [/password should be at least/i, "비밀번호는 6자 이상이어야 해요."],
+  [/unable to validate email|invalid email|email address .* is invalid/i, "이메일 주소를 확인해 주세요."],
+  [/rate limit|too many/i, "요청이 너무 많아요. 잠시 후 다시 시도해 주세요."],
+];
+const authMessage = (message: string) => AUTH_ERRORS.find(([pattern]) => pattern.test(message))?.[1] ?? message;
+
+export async function getSession(): Promise<Session | null> {
+  const { data } = await db().auth.getSession();
+  return data.session;
+}
+
+/** 로그인 상태가 바뀔 때마다 호출됩니다. 반환값을 호출하면 구독이 해제됩니다. */
+export function onAuthChange(callback: (session: Session | null) => void): () => void {
+  const { data } = db().auth.onAuthStateChange((_event, session) => callback(session));
+  return () => data.subscription.unsubscribe();
+}
+
+/** 가입 후 이메일 인증이 필요하면 needsConfirmation이 true입니다. */
+export async function signUp(email: string, password: string, name: string): Promise<{ needsConfirmation: boolean }> {
+  const { data, error } = await db().auth.signUp({
+    email,
+    password,
+    options: { data: { name }, emailRedirectTo: window.location.origin },
+  });
+  if (error) throw new Error(authMessage(error.message));
+  // 이미 가입된 이메일이면 Supabase는 오류 대신 identities가 빈 사용자를 돌려줍니다.
+  if (data.user && !data.user.identities?.length) throw new Error("이미 가입된 이메일이에요. 로그인해 주세요.");
+  return { needsConfirmation: !data.session };
+}
+
+export async function signIn(email: string, password: string): Promise<void> {
+  const { error } = await db().auth.signInWithPassword({ email, password });
+  if (error) throw new Error(authMessage(error.message));
+}
+
+export async function signOut(): Promise<void> {
+  await db().auth.signOut();
+}
+
+export const displayNameOf = (session: Session) =>
+  String(session.user.user_metadata?.name ?? "").trim() || session.user.email?.split("@")[0] || "나";
+
+/* ---------- 장부 목록 · 만들기 · 참여 ---------- */
+
+interface LedgerRow {
+  id: string;
+  name: string;
   currency_code: string;
   exchange_rate: number;
   budget_krw: number;
   authors: string[] | null;
+  invite_code: string;
+  created_at: string;
+  ledger_members: { role: "owner" | "member"; user_id: string }[];
 }
 
-export async function loadSettings(): Promise<TripSettings> {
-  const { data, error } = await db().from("trip_settings").select("*").eq("id", 1).maybeSingle<SettingsRow>();
+export async function listLedgers(userId: string): Promise<LedgerSummary[]> {
+  const { data, error } = await db()
+    .from("ledgers")
+    .select("id, name, invite_code, created_at, ledger_members!inner(role, user_id)")
+    .eq("ledger_members.user_id", userId)
+    .order("created_at", { ascending: true });
+  if (error) throw new Error(`장부 목록을 불러오지 못했습니다: ${error.message}`);
+  return (data as unknown as LedgerRow[]).map((row) => ({
+    id: row.id,
+    name: row.name,
+    inviteCode: row.invite_code,
+    role: row.ledger_members[0]?.role ?? "member",
+  }));
+}
+
+export async function createLedger(settings: TripSettings): Promise<string> {
+  const { data, error } = await db().rpc("create_ledger", {
+    p_name: settings.tripName,
+    p_currency_code: settings.currencyCode,
+    p_exchange_rate: settings.exchangeRate,
+    p_budget_krw: settings.budgetKrw,
+    p_authors: settings.authors,
+  });
+  if (error) throw new Error(`장부를 만들지 못했습니다: ${error.message}`);
+  return data as string;
+}
+
+export async function joinLedger(code: string): Promise<string> {
+  const { data, error } = await db().rpc("join_ledger", { p_code: code.trim().toUpperCase() });
+  if (error) throw new Error(error.message);
+  return data as string;
+}
+
+export async function listMembers(ledgerId: string): Promise<LedgerMember[]> {
+  const { data, error } = await db()
+    .from("ledger_members")
+    .select("user_id, role, display_name, joined_at")
+    .eq("ledger_id", ledgerId)
+    .order("joined_at", { ascending: true });
+  if (error) throw new Error(`멤버 목록을 불러오지 못했습니다: ${error.message}`);
+  return (data as { user_id: string; role: "owner" | "member"; display_name: string }[])
+    .map((row) => ({ userId: row.user_id, role: row.role, name: row.display_name || "이름 없음" }));
+}
+
+export async function leaveLedger(ledgerId: string, userId: string): Promise<void> {
+  const { error } = await db().from("ledger_members").delete().eq("ledger_id", ledgerId).eq("user_id", userId);
+  if (error) throw new Error(`장부에서 나가지 못했습니다: ${error.message}`);
+}
+
+/** 장부와 그 안의 지출·영수증 사진을 모두 지웁니다. 주인만 할 수 있습니다. */
+export async function deleteLedger(ledgerId: string): Promise<void> {
+  // 사진은 멤버일 때만 지울 수 있으므로 장부보다 먼저 지웁니다. 사진 삭제 실패는 장부 삭제를 막지 않습니다.
+  const { data: rows } = await db().from("expenses").select("receipt_path").eq("ledger_id", ledgerId).not("receipt_path", "is", null);
+  const paths = (rows ?? []).map((row) => row.receipt_path as string);
+  for (let i = 0; i < paths.length; i += 100) await db().storage.from(RECEIPT_BUCKET).remove(paths.slice(i, i + 100));
+  const { data, error } = await db().from("ledgers").delete().eq("id", ledgerId).select("id");
+  if (error) throw new Error(`장부를 삭제하지 못했습니다: ${error.message}`);
+  if (!data?.length) throw new Error("장부를 만든 사람만 삭제할 수 있어요.");
+}
+
+/* ---------- 장부 설정 (이름·환율·예산·작성자) ---------- */
+
+export async function loadSettings(ledgerId: string): Promise<TripSettings> {
+  const { data, error } = await db()
+    .from("ledgers")
+    .select("name, currency_code, exchange_rate, budget_krw, authors")
+    .eq("id", ledgerId)
+    .maybeSingle<Omit<LedgerRow, "id" | "invite_code" | "created_at" | "ledger_members">>();
   if (error) throw new Error(`설정을 불러오지 못했습니다: ${error.message}`);
-  if (!data) return DEFAULT_SETTINGS;
+  if (!data) throw new Error("장부를 찾을 수 없어요. 장부에서 나갔거나 삭제되었을 수 있어요.");
   return {
-    tripName: data.trip_name,
+    tripName: data.name,
     currencyCode: data.currency_code,
     exchangeRate: Number(data.exchange_rate),
     budgetKrw: Number(data.budget_krw),
-    authors: data.authors?.length ? data.authors : DEFAULT_SETTINGS.authors,
+    authors: data.authors ?? [],
   };
 }
 
-export async function saveSettings(settings: TripSettings): Promise<void> {
-  const { error } = await db().from("trip_settings").upsert({
-    id: 1,
-    trip_name: settings.tripName,
+export async function saveSettings(ledgerId: string, settings: TripSettings): Promise<void> {
+  const { error } = await db().from("ledgers").update({
+    name: settings.tripName,
     currency_code: settings.currencyCode,
     exchange_rate: settings.exchangeRate,
     budget_krw: settings.budgetKrw,
     authors: settings.authors,
     updated_at: new Date().toISOString(),
-  });
+  }).eq("id", ledgerId);
   if (error) throw new Error(`설정을 저장하지 못했습니다: ${error.message}`);
 }
 
@@ -99,18 +216,19 @@ const toRow = (input: ExpenseInput) => ({
   receipt_path: input.receiptPath,
 });
 
-export async function listExpenses(): Promise<Expense[]> {
+export async function listExpenses(ledgerId: string): Promise<Expense[]> {
   const { data, error } = await db()
     .from("expenses")
     .select("*")
+    .eq("ledger_id", ledgerId)
     .order("spent_on", { ascending: false })
     .order("created_at", { ascending: false });
   if (error) throw new Error(`지출 내역을 불러오지 못했습니다: ${error.message}`);
   return (data as ExpenseRow[]).map(fromRow);
 }
 
-export async function createExpense(input: ExpenseInput): Promise<Expense> {
-  const { data, error } = await db().from("expenses").insert(toRow(input)).select().single<ExpenseRow>();
+export async function createExpense(ledgerId: string, input: ExpenseInput): Promise<Expense> {
+  const { data, error } = await db().from("expenses").insert({ ...toRow(input), ledger_id: ledgerId }).select().single<ExpenseRow>();
   if (error) throw new Error(`지출을 저장하지 못했습니다: ${error.message}`);
   return fromRow(data);
 }
@@ -161,8 +279,9 @@ export function compressImage(file: File, maxWidth = 1000, quality = 0.75): Prom
   });
 }
 
-export async function uploadReceipt(blob: Blob): Promise<{ url: string; path: string }> {
-  const path = `${new Date().toISOString().slice(0, 10)}/${crypto.randomUUID()}.jpg`;
+/** 경로 첫 폴더가 장부 id여야 Storage 정책상 업로드가 허용됩니다. */
+export async function uploadReceipt(ledgerId: string, blob: Blob): Promise<{ url: string; path: string }> {
+  const path = `${ledgerId}/${new Date().toISOString().slice(0, 10)}/${crypto.randomUUID()}.jpg`;
   const storage = db().storage.from(RECEIPT_BUCKET);
   const { error } = await storage.upload(path, blob, { contentType: "image/jpeg", cacheControl: "31536000", upsert: false });
   if (error) throw new Error(`영수증 업로드 실패: ${error.message}`);
@@ -231,9 +350,10 @@ export async function scanReceipt(blob: Blob, currencyHint: string): Promise<Sca
 }
 
 async function scanWithGemini(blob: Blob, currencyHint: string): Promise<ScannedReceipt> {
+  const token = (await db().auth.getSession()).data.session?.access_token ?? "";
   const response = await fetch("/api/scan-receipt", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "x-app-passcode": import.meta.env.VITE_APP_PASSCODE ?? "" },
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ image: await blobToBase64(blob), currencyHint }),
   });
   const body = await response.json().catch(() => null) as (ScannedReceipt & { error?: string }) | null;
@@ -291,11 +411,25 @@ export function parseReceiptText(text: string, currencyHint: string): ScannedRec
   const merchant = lines.find((line) => /\p{L}{2,}/u.test(line) && !/\d{4}/.test(line))?.slice(0, 100) ?? "";
   const currency = CURRENCY_MARKS.find(([pattern]) => pattern.test(text))?.[1] ?? currencyHint;
 
-  return { merchant, date, total, currency, category: "기타", memo: "" };
+  return { merchant, date, total, currency, category: guessCategory(text), memo: "" };
+}
+
+/** 영수증 글자에 들어 있는 단어로 분류를 추정합니다. 먼저 맞는 항목이 이깁니다. */
+const CATEGORY_KEYWORDS: [string, RegExp][] = [
+  ["숙박", /hotel|hostel|resort|inn\b|guest\s*house|lodge|room\s*charge|check[-\s]?in|호텔|숙박|게스트하우스|리조트|โรงแรม|khách sạn/i],
+  ["교통", /taxi|grab|bolt|uber|bus\b|train|metro|mrt|bts|airline|airport|flight|ticket\s*no|fuel|petrol|gasoline|parking|toll|jeepney|ferry|택시|버스|지하철|기차|항공|주유|주차|톨게이트|xe|แท็กซี่/i],
+  ["입장·체험", /admission|entrance|museum|tour\b|park\s*ticket|zoo|aquarium|temple|palace|cinema|movie|show|입장|관람|투어|체험|박물관|동물원|ค่าเข้า|vé tham quan/i],
+  ["사역·선교", /church|ministry|mission|donation|offering|stationery|print|교회|선교|헌금|후원|문구|인쇄|사역/i],
+  ["간식", /cafe|coffee|starbucks|latte|americano|tea\b|bubble|boba|bakery|bread|donut|ice\s*cream|dessert|snack|7-?eleven|family\s*mart|convenience|카페|커피|아메리카노|라떼|빵|베이커리|아이스크림|디저트|간식|편의점|ร้านกาแฟ|cà phê/i],
+  ["식비", /restaurant|dining|kitchen|grill|bbq|buffet|noodle|rice|chicken|pizza|burger|meal|food|table\s*\d|dine[-\s]?in|식당|음식|식사|밥|국수|치킨|피자|버거|ร้านอาหาร|nhà hàng|cơm|phở/i],
+];
+
+function guessCategory(text: string): string {
+  return CATEGORY_KEYWORDS.find(([, pattern]) => pattern.test(text))?.[0] ?? "기타";
 }
 
 /** 작성자 이름 변경 시 기존 지출 내역의 작성자도 함께 바꿉니다. */
-export async function renameAuthor(from: string, to: string): Promise<void> {
-  const { error } = await db().from("expenses").update({ author: to }).eq("author", from);
+export async function renameAuthor(ledgerId: string, from: string, to: string): Promise<void> {
+  const { error } = await db().from("expenses").update({ author: to }).eq("ledger_id", ledgerId).eq("author", from);
   if (error) throw new Error(`기존 내역의 작성자 이름을 바꾸지 못했습니다: ${error.message}`);
 }

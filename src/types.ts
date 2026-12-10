@@ -38,12 +38,27 @@ export interface TripSettings {
   authors: string[];
 }
 
+/** 내가 속한 장부 하나 (사이드바 장부 목록) */
+export interface LedgerSummary {
+  id: string;
+  name: string;
+  inviteCode: string;
+  /** owner = 만든 사람(삭제 가능), member = 초대 코드로 참여 */
+  role: "owner" | "member";
+}
+
+export interface LedgerMember {
+  userId: string;
+  name: string;
+  role: "owner" | "member";
+}
+
 export const DEFAULT_SETTINGS: TripSettings = {
   tripName: "중고등부 해외 비전트립",
   currencyCode: "USD",
   exchangeRate: 1400,
   budgetKrw: 5000000,
-  authors: ["교사1", "교사2", "교사3", "교사4", "교사5"],
+  authors: ["유치부 부장권사님", "유초등부 부장집사님", "중고등부 부장집사님", "청년부 부장집사님", "담당 목사님", "전도사님"],
 };
 
 export const CATEGORIES: Category[] = ["식비", "간식", "교통", "숙박", "입장·체험", "사역·선교", "기타"];

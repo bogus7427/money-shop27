@@ -1,5 +1,5 @@
 // Vercel Serverless Function: 영수증 사진 → Gemini로 내용 인식
-// 필요한 환경변수: GEMINI_API_KEY (서버 전용), VITE_APP_PASSCODE (무단 호출 방지)
+// 필요한 환경변수: GEMINI_API_KEY (서버 전용), VITE_SUPABASE_URL · VITE_SUPABASE_ANON_KEY (로그인 확인용)
 
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const CATEGORIES = ["식비", "간식", "교통", "숙박", "입장·체험", "사역·선교", "기타"];
@@ -20,9 +20,8 @@ const schema = {
 export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "POST만 지원합니다." });
 
-  const passcode = process.env.VITE_APP_PASSCODE;
-  if (passcode && req.headers["x-app-passcode"] !== passcode) {
-    return res.status(401).json({ error: "입장 비밀번호 인증이 필요합니다." });
+  if (!(await isSignedIn(req.headers.authorization))) {
+    return res.status(401).json({ error: "로그인이 필요합니다. 다시 로그인해 주세요." });
   }
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return res.status(500).json({ error: "서버에 GEMINI_API_KEY가 설정되지 않았습니다." });
@@ -66,5 +65,18 @@ export default async function handler(req, res) {
     });
   } catch {
     return res.status(502).json({ error: "영수증 인식 중 오류가 났어요. 직접 입력해 주세요." });
+  }
+}
+
+/** Supabase 로그인 토큰이 유효한지 Supabase Auth에 물어봅니다. */
+async function isSignedIn(authorization) {
+  const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
+  const anonKey = process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
+  if (!url || !anonKey || typeof authorization !== "string" || !authorization.startsWith("Bearer ") || authorization.length < 20) return false;
+  try {
+    const response = await fetch(`${url}/auth/v1/user`, { headers: { apikey: anonKey, Authorization: authorization } });
+    return response.ok;
+  } catch {
+    return false;
   }
 }
