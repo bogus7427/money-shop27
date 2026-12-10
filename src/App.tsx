@@ -140,7 +140,7 @@ function App() {
 }
 
 function SetupNotice() {
-  return <div className="auth-page"><div className="auth-card"><div className="brand-lockup"><span className="brand-mark">✈</span><span>비전트립 장부</span></div>
+  return <div className="auth-page"><div className="auth-card"><div className="brand-lockup"><span className="brand-mark">✈</span><span>지담 AI 가계부</span></div>
     <div className="auth-hero"><h1>환경변수 설정이<br /><span>필요해요.</span></h1><p><code>VITE_SUPABASE_URL</code>, <code>VITE_SUPABASE_ANON_KEY</code>를 .env.local 또는 Vercel 환경변수에 등록한 뒤 다시 빌드해 주세요.</p></div></div></div>;
 }
 
@@ -180,7 +180,7 @@ function AuthScreen() {
     <div className="auth-page">
       <div className="auth-scenery"><span className="float-shape shape-one" /><span className="float-shape shape-two" /><span className="float-shape shape-three" /></div>
       <div className="auth-card">
-        <div className="brand-lockup"><span className="brand-mark">✈</span><span>비전트립 장부</span></div>
+        <div className="brand-lockup"><span className="brand-mark">✈</span><span>지담 AI 가계부</span></div>
         <div className="auth-hero">
           <span className="eyebrow"><Icon name="users" size={15} /> {invited ? "장부에 초대받았어요" : "함께 쓰는 공동 장부"}</span>
           <h1>{mode === "login" ? <>다시 만나서<br /><span>반가워요</span></> : <>가입하고<br /><span>장부를 만들어 보세요</span></>}</h1>
@@ -322,7 +322,7 @@ function LedgerSetup({ userName, notice, onDone, onCancel }: {
     <div className="auth-page">
       <div className="auth-scenery"><span className="float-shape shape-one" /><span className="float-shape shape-two" /><span className="float-shape shape-three" /></div>
       <div className="auth-card">
-        <div className="brand-lockup"><span className="brand-mark">✈</span><span>비전트립 장부</span></div>
+        <div className="brand-lockup"><span className="brand-mark">✈</span><span>지담 AI 가계부</span></div>
         <div className="auth-hero">
           <span className="eyebrow"><Icon name="sparkles" size={15} /> {userName}님, 환영해요</span>
           <h1>{mode === "create" ? <>새 장부를<br /><span>만들어 볼까요?</span></> : <>초대받은 장부에<br /><span>참여하기</span></>}</h1>
@@ -777,7 +777,7 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
   return (
     <div className="app-shell">
       <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
-        <button className="brand-lockup brand-button" onClick={() => switchPage("home")}><span className="brand-mark">✈</span><span>비전트립<small>공동 장부</small></span></button>
+        <button className="brand-lockup brand-button" onClick={() => switchPage("home")}><span className="brand-mark">✈</span><span>지담<small>AI 가계부</small></span></button>
         <div className="sidebar-ledger-label">현재 장부</div>
         <label className="ledger-select-wrap"><span className="ledger-symbol group"><Icon name="users" size={17} /></span>
           <select aria-label="장부 바꾸기" value={ledger.id} onChange={(event) => { if (event.target.value === "__new__") onAddLedger(); else onSwitch(event.target.value); setMenuOpen(false); }}>
@@ -813,7 +813,7 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
         <main className="page-content">
           {page === "home" && <section>
             <div className="page-heading heading-with-controls">
-              <div><span className="eyebrow"><span className="eyebrow-dot" /> 함께 관리하는 비전트립 장부</span><h1>{settings.tripName}</h1><p>모든 금액은 원화(KRW) 기준이에요. 기준 환율 {rateLabel}</p></div>
+              <div><span className="eyebrow"><span className="eyebrow-dot" /> 함께 관리하는 지담 AI 가계부</span><h1>{settings.tripName}</h1><p>모든 금액은 원화(KRW) 기준이에요. 기준 환율 {rateLabel}</p></div>
               <div className="heading-actions"><button className="button button-primary" onClick={startNewEntry}><Icon name="plus" size={18} /> 지출 기록</button></div>
             </div>
             <div className="overview-grid">
