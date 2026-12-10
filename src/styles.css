@@ -233,7 +233,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 @media (max-width: 600px) { .receipt-gallery { grid-template-columns: repeat(2, 1fr); gap: 9px; } }
 .top-logout { display: inline-flex; align-items: center; gap: 5px; height: 36px; padding: 0 11px; border: 1px solid #eceef4; border-radius: 9px; background: #fff; color: #6d7186; font-size: 11px; font-weight: 700; }
 .top-logout:hover { color: #c65361; border-color: #f1d5d9; }
-@media (max-width: 600px) { .top-logout span { display: none; } .top-logout { width: 36px; justify-content: center; padding: 0; } }
+
 
 /* ===== 멤버 권한 ===== */
 .settings-fields { display: flex; flex-direction: column; gap: 13px; min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -266,3 +266,18 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .mypage-card .field input:disabled { background: #f6f7fa; color: #8c91a5; }
 .mypage-card .button { align-self: flex-end; min-height: 40px; }
 .top-logout .avatar { width: 22px; height: 22px; font-size: 10px; }
+
+/* ===== 휴대폰 상단 바 정리 ===== */
+.back-button { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 12px -4px; padding: 6px 10px 6px 4px; border: 0; border-radius: 8px; background: none; color: #6d7186; font-size: 13px; font-weight: 700; }
+.back-button svg { transform: rotate(180deg); }
+.back-button:hover { background: #f0f1ff; color: #4e5ed0; }
+@media (max-width: 680px) {
+  .topbar-actions { gap: 6px; flex: none; }
+  .top-invite.rate-chip { display: none; }
+  .breadcrumb { min-width: 0; overflow: hidden; }
+  .breadcrumb-ledger, .breadcrumb > svg { display: none; }
+  .breadcrumb strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+  .topbar-actions .icon-button, .top-logout { width: 36px; height: 36px; padding: 0; justify-content: center; }
+  .top-logout span:not(.avatar) { display: none; }
+  .back-button { margin-top: -4px; }
+}

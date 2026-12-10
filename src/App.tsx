@@ -475,7 +475,13 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
   const entryKrw = entry.currency === "LOCAL" ? toKrw(entryAmount, entryRate) : Math.round(entryAmount);
 
   /* ---------- 내비게이션 ---------- */
-  const switchPage = (next: Page) => { setPage(next); setMenuOpen(false); };
+  const [returnPage, setReturnPage] = useState<Page>("home");
+  const switchPage = (next: Page) => {
+    if (next === "mypage" && page !== "mypage") setReturnPage(page);
+    setPage(next);
+    setMenuOpen(false);
+    window.scrollTo({ top: 0 });
+  };
   const resetEntry = () => {
     scanRequestRef.current += 1;
     setScanning(false);
@@ -795,7 +801,7 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
       <div className="main-column">
         <header className="topbar">
           <button className="mobile-menu icon-button" aria-label="메뉴 열기" onClick={() => setMenuOpen(!menuOpen)}><Icon name={menuOpen ? "close" : "menu"} /></button>
-          <div className="breadcrumb"><span>{settings.tripName}</span><Icon name="chevron" size={14} /><strong>{page === "mypage" ? "마이페이지" : navItems.find((item) => item.id === page)?.label}</strong></div>
+          <div className="breadcrumb"><span className="breadcrumb-ledger">{settings.tripName}</span><Icon name="chevron" size={14} /><strong>{page === "mypage" ? "마이페이지" : navItems.find((item) => item.id === page)?.label}</strong></div>
           <div className="topbar-actions">
             <button className="top-invite rate-chip" onClick={openSettings} title="기준 환율 변경"><Icon name="settings" size={16} /> 기준 환율 <b>{rateLabel}</b></button>
             <button className="icon-button" aria-label="새로고침" title="다른 담당자 입력 불러오기" onClick={() => void refresh()}><Icon name="refresh" size={18} /></button>
@@ -910,7 +916,7 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
             </div>
           </section>}
 
-          {page === "mypage" && <MyPage onToast={setToast} />}
+          {page === "mypage" && <MyPage onToast={setToast} onBack={() => switchPage(returnPage)} />}
 
           {page === "gallery" && <section>
             <div className="page-heading heading-with-controls"><div><span className="eyebrow"><span className="eyebrow-dot" /> RECEIPTS</span><h1>영수증 모음</h1><p>사진이 첨부된 지출 {receiptExpenses.length}건 · 합계 {money(receiptExpenses.reduce((sum, expense) => sum + expense.krwAmount, 0))}{expenses.length > receiptExpenses.length && ` · 사진 없는 지출 ${expenses.length - receiptExpenses.length}건`}</p></div><div className="heading-actions"><button className="button button-primary" onClick={startNewEntry}><Icon name="camera" size={17} /> 영수증 추가</button></div></div>
@@ -1012,7 +1018,7 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
   );
 }
 
-function MyPage({ onToast }: { onToast: (message: string) => void }) {
+function MyPage({ onToast, onBack }: { onToast: (message: string) => void; onBack: () => void }) {
   const [form, setForm] = useState({ email: "", name: "", phone: "", address: "" });
   const [passwords, setPasswords] = useState({ current: "", next: "", confirm: "" });
   const [loaded, setLoaded] = useState(false);
@@ -1054,6 +1060,7 @@ function MyPage({ onToast }: { onToast: (message: string) => void }) {
   };
 
   return <section>
+    <button type="button" className="back-button" onClick={onBack}><Icon name="chevron" size={16} /> 돌아가기</button>
     <div className="page-heading"><span className="eyebrow"><span className="eyebrow-dot" /> MY PAGE</span><h1>마이페이지</h1><p>이름·전화번호·주소와 비밀번호를 바꿀 수 있어요. 이메일(로그인 아이디)은 바꿀 수 없어요.</p></div>
     <div className="mypage-grid">
       <form className="panel mypage-card" onSubmit={saveProfile}>
