@@ -36,7 +36,7 @@ import {
   uploadReceipt,
 } from "./cloud";
 
-type Page = "home" | "expenses" | "receipt" | "gallery" | "budget" | "mypage";
+type Page = "home" | "expenses" | "receipt" | "batch" | "gallery" | "budget" | "mypage";
 type IconName =
   | "home" | "list" | "receipt" | "chart" | "users" | "settings" | "plus"
   | "search" | "chevron" | "camera" | "upload" | "arrow" | "calendar"
@@ -801,7 +801,7 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
       <div className="main-column">
         <header className="topbar">
           <button className="mobile-menu icon-button" aria-label="메뉴 열기" onClick={() => setMenuOpen(!menuOpen)}><Icon name={menuOpen ? "close" : "menu"} /></button>
-          <div className="breadcrumb"><span className="breadcrumb-ledger">{settings.tripName}</span><Icon name="chevron" size={14} /><strong>{page === "mypage" ? "마이페이지" : navItems.find((item) => item.id === page)?.label}</strong></div>
+          <div className="breadcrumb"><span className="breadcrumb-ledger">{settings.tripName}</span><Icon name="chevron" size={14} /><strong>{page === "mypage" ? "마이페이지" : page === "batch" ? "여러 장 기록" : navItems.find((item) => item.id === page)?.label}</strong></div>
           <div className="topbar-actions">
             <button className="top-invite rate-chip" onClick={openSettings} title="기준 환율 변경"><Icon name="settings" size={16} /> 기준 환율 <b>{rateLabel}</b></button>
             <button className="icon-button" aria-label="새로고침" title="다른 담당자 입력 불러오기" onClick={() => void refresh()}><Icon name="refresh" size={18} /></button>
@@ -875,6 +875,7 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
                   <input ref={fileInput} className="visually-hidden" type="file" accept="image/*" onChange={onReceiptFile} />
                   <input ref={cameraInput} className="visually-hidden" type="file" accept="image/*" capture="environment" onChange={onReceiptFile} />
                   <div className="privacy-hint"><Icon name="shield" size={14} /> 느린 와이파이에서도 빠르도록 압축 후 업로드해요.</div>
+                  {!editing && <button type="button" className="batch-link" onClick={() => switchPage("batch")}><Icon name="receipt" size={16} /><span><strong>영수증이 여러 장인가요?</strong><small>여러 장 찍고 한 번에 저장하기</small></span><Icon name="arrow" size={16} /></button>}
                 </div>
               </div>
               <form className="receipt-form panel" onSubmit={saveEntry}>
@@ -916,10 +917,22 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
             </div>
           </section>}
 
+          {page === "batch" && <BatchReceipts
+            ledgerId={ledger.id}
+            settings={settings}
+            defaultAuthor={storageGet(AUTHOR_KEY) ?? userName}
+            onToast={setToast}
+            onBack={() => switchPage("expenses")}
+            onSaved={(saved, author) => {
+              storageSet(AUTHOR_KEY, author);
+              setExpenses((current) => [saved, ...current].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)));
+            }}
+          />}
+
           {page === "mypage" && <MyPage onToast={setToast} onBack={() => switchPage(returnPage)} />}
 
           {page === "gallery" && <section>
-            <div className="page-heading heading-with-controls"><div><span className="eyebrow"><span className="eyebrow-dot" /> RECEIPTS</span><h1>영수증 모음</h1><p>사진이 첨부된 지출 {receiptExpenses.length}건 · 합계 {money(receiptExpenses.reduce((sum, expense) => sum + expense.krwAmount, 0))}{expenses.length > receiptExpenses.length && ` · 사진 없는 지출 ${expenses.length - receiptExpenses.length}건`}</p></div><div className="heading-actions"><button className="button button-primary" onClick={startNewEntry}><Icon name="camera" size={17} /> 영수증 추가</button></div></div>
+            <div className="page-heading heading-with-controls"><div><span className="eyebrow"><span className="eyebrow-dot" /> RECEIPTS</span><h1>영수증 모음</h1><p>사진이 첨부된 지출 {receiptExpenses.length}건 · 합계 {money(receiptExpenses.reduce((sum, expense) => sum + expense.krwAmount, 0))}{expenses.length > receiptExpenses.length && ` · 사진 없는 지출 ${expenses.length - receiptExpenses.length}건`}</p></div><div className="heading-actions"><button className="button button-primary" onClick={() => canWrite ? switchPage("batch") : readOnlyToast()}><Icon name="camera" size={17} /> 영수증 여러 장 추가</button></div></div>
             {receiptExpenses.length ? Object.entries(receiptExpenses.reduce<Record<string, Expense[]>>((groups, expense) => { (groups[expense.date] ??= []).push(expense); return groups; }, {})).map(([date, items]) => <section className="gallery-day" key={date}>
               <div className="expense-date-heading"><span>{dateLabel(date)}</span><small>{items.length}장 · {money(items.reduce((sum, item) => sum + item.krwAmount, 0))}</small></div>
               <div className="receipt-gallery">{items.map((expense) => <figure className="gallery-card" key={expense.id}>
@@ -1016,6 +1029,186 @@ function Ledger({ ledger, ledgers, userId, userName, onSwitch, onAddLedger, onLe
       {toast && <div className="toast"><span><Icon name="check" size={16} /></span>{toast}</div>}
     </div>
   );
+}
+
+/* ===================== 영수증 여러 장 한 번에 기록 ===================== */
+interface BatchItem {
+  key: string;
+  file: File;
+  preview: string;
+  status: "waiting" | "scanning" | "ready" | "saving" | "error";
+  error: string;
+  merchant: string;
+  date: string;
+  category: Category;
+  currency: CurrencyMode;
+  amount: string;
+  memo: string;
+}
+
+function BatchReceipts({ ledgerId, settings, defaultAuthor, onSaved, onToast, onBack }: {
+  ledgerId: string;
+  settings: TripSettings;
+  defaultAuthor: string;
+  onSaved: (expense: Expense, author: string) => void;
+  onToast: (message: string) => void;
+  onBack: () => void;
+}) {
+  const [items, setItems] = useState<BatchItem[]>([]);
+  const [author, setAuthor] = useState(defaultAuthor);
+  const [rate, setRate] = useState(String(settings.exchangeRate));
+  const [saving, setSaving] = useState(false);
+  const scanningRef = useRef(false);
+  const itemsRef = useRef<BatchItem[]>([]);
+  itemsRef.current = items;
+  const fileInput = useRef<HTMLInputElement>(null);
+  const cameraInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => () => itemsRef.current.forEach((item) => URL.revokeObjectURL(item.preview)), []);
+
+  const patch = (key: string, changes: Partial<BatchItem>) =>
+    setItems((current) => current.map((item) => item.key === key ? { ...item, ...changes } : item));
+
+  /** 무거운 OCR이 동시에 여러 개 돌지 않도록 한 장씩 차례로 읽습니다. */
+  const scanNext = useCallback(async () => {
+    if (scanningRef.current) return;
+    const next = itemsRef.current.find((item) => item.status === "waiting");
+    if (!next) return;
+    scanningRef.current = true;
+    patch(next.key, { status: "scanning" });
+    try {
+      const blob = await compressImage(next.file, 1000, 0.75);
+      const result = await scanReceipt(blob, settings.currencyCode);
+      const current = itemsRef.current.find((item) => item.key === next.key);
+      if (current) patch(next.key, {
+        status: "ready",
+        merchant: current.merchant || result.merchant,
+        date: result.date || current.date,
+        category: (CATEGORIES as string[]).includes(result.category) ? result.category as Category : current.category,
+        currency: result.currency === "KRW" ? "KRW" : "LOCAL",
+        amount: current.amount || (result.total ? String(result.total) : ""),
+        memo: current.memo || result.memo,
+      });
+    } catch {
+      patch(next.key, { status: "ready" }); // 못 읽어도 직접 입력하면 됩니다.
+    } finally {
+      scanningRef.current = false;
+      void scanNext();
+    }
+  }, [settings.currencyCode]);
+  useEffect(() => { void scanNext(); }, [items.length, scanNext]);
+
+  const addFiles = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = [...(event.target.files ?? [])].filter((file) => file.type.startsWith("image/"));
+    event.target.value = "";
+    if (!files.length) return;
+    setItems((current) => [...current, ...files.map((file): BatchItem => ({
+      key: uid(), file, preview: URL.createObjectURL(file), status: "waiting", error: "",
+      merchant: "", date: todayISO(), category: "식비", currency: "LOCAL", amount: "", memo: "",
+    }))]);
+  };
+  const removeItem = (item: BatchItem) => {
+    URL.revokeObjectURL(item.preview);
+    setItems((current) => current.filter((other) => other.key !== item.key));
+  };
+
+  const rateNumber = Number(rate) || 0;
+  const krwOf = (item: BatchItem) => {
+    const amount = Number(item.amount) || 0;
+    return item.currency === "LOCAL" ? toKrw(amount, rateNumber) : Math.round(amount);
+  };
+  const pending = items.filter((item) => item.status !== "saving");
+  const totalKrw = pending.reduce((sum, item) => sum + krwOf(item), 0);
+  const stillScanning = items.some((item) => item.status === "waiting" || item.status === "scanning");
+
+  const saveAll = async () => {
+    if (saving || !items.length) return;
+    const name = author.trim();
+    if (!name) return onToast("작성자를 선택하거나 입력해 주세요.");
+    if (items.some((item) => item.currency === "LOCAL") && rateNumber <= 0) return onToast("적용 환율을 확인해 주세요.");
+    const invalid = items.filter((item) => !item.merchant.trim() || !(Number(item.amount) > 0));
+    if (invalid.length) {
+      invalid.forEach((item) => patch(item.key, { status: "error", error: "사용처와 금액을 넣어 주세요." }));
+      return onToast(`${invalid.length}장에 사용처나 금액이 비어 있어요.`);
+    }
+    setSaving(true);
+    let savedCount = 0;
+    let failedCount = 0;
+    for (const item of itemsRef.current) {
+      patch(item.key, { status: "saving", error: "" });
+      let uploaded: { url: string; path: string } | null = null;
+      try {
+        uploaded = await uploadReceipt(ledgerId, await compressImage(item.file, 1000, 0.75));
+        const amount = Number(item.amount);
+        const saved = await createExpense(ledgerId, {
+          date: item.date,
+          merchant: item.merchant.trim(),
+          category: item.category,
+          currency: item.currency,
+          localAmount: item.currency === "LOCAL" ? amount : null,
+          exchangeRate: item.currency === "LOCAL" ? rateNumber : null,
+          krwAmount: krwOf(item),
+          memo: item.memo.trim(),
+          author: name,
+          receiptUrl: uploaded.url,
+          receiptPath: uploaded.path,
+        });
+        onSaved(saved, name);
+        removeItem(item);
+        savedCount += 1;
+      } catch (error) {
+        if (uploaded) void removeReceipt(uploaded.path);
+        failedCount += 1;
+        patch(item.key, { status: "error", error: error instanceof Error ? error.message : "저장하지 못했어요." });
+      }
+    }
+    setSaving(false);
+    const failed = failedCount;
+    onToast(failed ? `${savedCount}장 저장, ${failed}장은 실패했어요. 확인 후 다시 저장해 주세요.` : `영수증 ${savedCount}장을 모두 저장했어요.`);
+    if (!failed) onBack();
+  };
+
+  return <section>
+    <button type="button" className="back-button" onClick={onBack}><Icon name="chevron" size={16} /> 돌아가기</button>
+    <div className="page-heading"><span className="eyebrow"><span className="eyebrow-dot" /> BATCH</span><h1>영수증 여러 장 기록</h1><p>사진을 계속 찍거나 앨범에서 여러 장 고르면 AI가 한 장씩 채워요. 확인 후 한 번에 저장하세요.</p></div>
+
+    <div className="batch-toolbar panel">
+      <div className="upload-actions">
+        <button type="button" className="button button-primary" onClick={() => cameraInput.current?.click()} disabled={saving}><Icon name="camera" size={17} /> {items.length ? "한 장 더 찍기" : "사진 촬영"}</button>
+        <button type="button" className="button button-secondary" onClick={() => fileInput.current?.click()} disabled={saving}><Icon name="image" size={17} /> 앨범에서 여러 장</button>
+      </div>
+      <input ref={fileInput} className="visually-hidden" type="file" accept="image/*" multiple onChange={addFiles} />
+      <input ref={cameraInput} className="visually-hidden" type="file" accept="image/*" capture="environment" onChange={addFiles} />
+      <div className="form-grid">
+        <label className="field"><span>작성자 <small>모든 영수증에 적용</small></span><input list="batch-authors" value={author} onChange={(event) => setAuthor(event.target.value)} maxLength={30} placeholder="이름" />
+          <datalist id="batch-authors">{settings.authors.map((name) => <option key={name} value={name} />)}</datalist></label>
+        <label className="field"><span>적용 환율 <small>1 {settings.currencyCode} =</small></span><div className="amount-input"><input type="number" inputMode="decimal" min="0" step="0.0001" value={rate} onChange={(event) => setRate(event.target.value)} /><span>원</span></div></label>
+      </div>
+    </div>
+
+    {items.length ? <div className="batch-list">{items.map((item, index) => <article className={`batch-item panel ${item.status === "error" ? "has-error" : ""}`} key={item.key}>
+      <div className="batch-thumb"><img src={item.preview} alt={`영수증 ${index + 1}`} />
+        {(item.status === "waiting" || item.status === "scanning") && <span className="batch-badge"><span className="spinner small" /> {item.status === "scanning" ? "읽는 중" : "대기"}</span>}
+        {item.status === "saving" && <span className="batch-badge"><span className="spinner small" /> 저장 중</span>}
+      </div>
+      <div className="batch-fields">
+        <div className="batch-row-head"><b>{index + 1}</b><input aria-label="사용처" value={item.merchant} onChange={(event) => patch(item.key, { merchant: event.target.value, status: item.status === "error" ? "ready" : item.status })} placeholder="사용처" maxLength={100} disabled={item.status === "saving"} />
+          <button type="button" className="icon-button subtle" aria-label="이 사진 빼기" onClick={() => removeItem(item)} disabled={item.status === "saving"}><Icon name="trash" size={15} /></button></div>
+        <div className="batch-grid">
+          <div className="amount-input"><input aria-label="금액" type="number" inputMode="decimal" min="0" step="0.01" value={item.amount} onChange={(event) => patch(item.key, { amount: event.target.value, status: item.status === "error" ? "ready" : item.status })} placeholder="금액" disabled={item.status === "saving"} />
+            <button type="button" className="currency-toggle" onClick={() => patch(item.key, { currency: item.currency === "LOCAL" ? "KRW" : "LOCAL" })} disabled={item.status === "saving"}>{item.currency === "LOCAL" ? settings.currencyCode : "원"}</button></div>
+          <input aria-label="날짜" type="date" value={item.date} onChange={(event) => patch(item.key, { date: event.target.value })} disabled={item.status === "saving"} />
+          <select aria-label="분류" value={item.category} onChange={(event) => patch(item.key, { category: event.target.value as Category })} disabled={item.status === "saving"}>{CATEGORIES.map((category) => <option key={category}>{category}</option>)}</select>
+        </div>
+        <div className="batch-foot"><span>{money(krwOf(item))}</span>{item.error && <em>{item.error}</em>}</div>
+      </div>
+    </article>)}</div> : <div className="panel no-expenses"><EmptyState title="아직 사진이 없어요" detail="‘사진 촬영’을 여러 번 누르거나 앨범에서 여러 장을 골라 주세요." /></div>}
+
+    {items.length > 0 && <div className="batch-savebar">
+      <div><strong>{items.length}장 · {money(totalKrw)}</strong><small>{stillScanning ? "AI가 읽는 중이에요. 기다리거나 직접 입력해도 돼요." : "내용을 확인한 뒤 저장해 주세요."}</small></div>
+      <button className="button button-primary" onClick={() => void saveAll()} disabled={saving}>{saving ? <><span className="spinner small" /> 저장 중…</> : <><Icon name="check" size={17} /> 모두 저장</>}</button>
+    </div>}
+  </section>;
 }
 
 function MyPage({ onToast, onBack }: { onToast: (message: string) => void; onBack: () => void }) {

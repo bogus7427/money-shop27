@@ -291,3 +291,41 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
   .modal-backdrop:not(.receipt-viewer) { align-items: flex-start; padding: 12px 0 0; }
   .modal-backdrop:not(.receipt-viewer) .modal-card { width: 100%; margin-top: auto; max-height: calc(100vh - 12px); max-height: calc(100dvh - 12px); border-radius: 16px 16px 0 0; padding-bottom: calc(19px + env(safe-area-inset-bottom)); }
 }
+
+/* ===== 영수증 여러 장 기록 ===== */
+.batch-link { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 12px; padding: 12px 14px; border: 1px dashed #c9cef5; border-radius: 11px; background: #f7f8ff; color: #4e5ed0; text-align: left; }
+.batch-link > span { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.batch-link strong { font-size: 13px; }
+.batch-link small { color: #8a8fb0; font-size: 11px; }
+.batch-toolbar { display: flex; flex-direction: column; gap: 14px; padding: 16px; margin-bottom: 14px; }
+.batch-toolbar .field > span { font-size: 11px; }
+.batch-toolbar .field input { height: 40px; font-size: 13px; }
+.batch-list { display: flex; flex-direction: column; gap: 10px; padding-bottom: 90px; }
+.batch-item { display: flex; gap: 12px; padding: 12px; }
+.batch-item.has-error { border-color: #f1c4ca; background: #fffafa; }
+.batch-thumb { position: relative; width: 78px; height: 104px; flex: none; overflow: hidden; border-radius: 9px; background: #f3f4f8; }
+.batch-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.batch-badge { position: absolute; inset: auto 0 0 0; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 5px; background: rgba(40,45,90,.72); color: #fff; font-size: 10px; font-weight: 700; }
+.batch-fields { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.batch-row-head { display: flex; align-items: center; gap: 8px; }
+.batch-row-head b { flex: none; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: #f0f1ff; color: #5563d6; font-size: 11px; }
+.batch-fields input, .batch-fields select { width: 100%; min-width: 0; height: 36px; padding: 0 9px; border: 1px solid #e6e8f0; border-radius: 8px; background: #fff; font-size: 13px; }
+.batch-row-head input { flex: 1; font-weight: 700; }
+.batch-grid { display: grid; grid-template-columns: 1.3fr 1.2fr 1fr; gap: 6px; }
+.batch-grid .amount-input { position: relative; }
+.batch-grid .amount-input input { padding-right: 50px; }
+.currency-toggle { position: absolute; top: 4px; right: 4px; bottom: 4px; padding: 0 7px; border: 0; border-radius: 6px; background: #f0f1ff; color: #5563d6; font-size: 11px; font-weight: 700; }
+.batch-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12px; }
+.batch-foot span { color: #4c58c9; font-weight: 700; }
+.batch-foot em { color: #c65361; font-size: 11px; font-style: normal; }
+.batch-savebar { position: sticky; bottom: 12px; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border: 1px solid #e3e6f5; border-radius: 14px; background: rgba(255,255,255,.97); box-shadow: 0 10px 30px rgba(37,39,67,.14); }
+.batch-savebar > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.batch-savebar strong { font-size: 14px; }
+.batch-savebar small { color: #8f93a8; font-size: 11px; }
+.batch-savebar .button { flex: none; min-height: 42px; }
+@media (max-width: 680px) {
+  .batch-grid { grid-template-columns: 1fr 1fr; }
+  .batch-grid select { grid-column: 1 / -1; }
+  .batch-savebar { bottom: calc(66px + env(safe-area-inset-bottom)); }
+  .batch-thumb { width: 66px; height: 92px; }
+}
